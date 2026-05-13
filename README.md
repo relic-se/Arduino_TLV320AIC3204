@@ -6,6 +6,8 @@
 
 I2C control of the TLV320AIC3204 Stereo Audio Codec by Texas Instruments within Arduino.
 
+Interested in using CircuitPython instead? [Check out the CircuitPython variant of this library.](https://github.com/relic-se/CircuitPython_TLV320AIC3204)
+
 ## Repository Contents
 
 - **/examples** - Example sketches for the library (.ino). Run these from the Arduino IDE. 
