@@ -293,7 +293,15 @@ const float UINT6_VOLUME_TABLE[] = {
 #define IMPEDANCE_20K 0b10
 #define IMPEDANCE_40K 0b11
 
-const uint SAMPLE_RATES[] = { 8000, 16000, 32000, 48000, 11025, 22050, 44100 };
+const uint SAMPLE_RATES[] = {
+    8000,
+    16000,
+    32000,
+    48000,
+    11025,
+    22050,
+    44100
+};
 
 typedef struct pll_config_t {
     uint8_t p;
@@ -308,7 +316,7 @@ typedef struct pll_config_t {
     uint8_t aosr;
 } pll_config;
 
-const pll_config PLL_CONFIG_BCLK[] = {
+const pll_config PLL_CONFIGS[] = {
     { 1, 3, 20, 0, 5, 3, 128, 5, 3, _ADC_OSR_128 },  // 8000
     { 1, 2, 34, 0, 17, 1, 128, 17, 1, _ADC_OSR_128 },  // 16000
     { 1, 2, 34, 0, 17, 1, 128, 17, 1, _ADC_OSR_128 },  // 32000
@@ -317,17 +325,6 @@ const pll_config PLL_CONFIG_BCLK[] = {
     { 1, 4, 38, 0, 19, 1, 256, 19, 1, _ADC_OSR_256 },  // 22050
     { 1, 2, 38, 0, 19, 1, 128, 19, 1, _ADC_OSR_128 }  // 44100
 };
-
-const pll_config PLL_CONFIG_MCLK = {
-    { 1, 1, 8, 1920, 8, 2, 768, 8, 12, _ADC_OSR_128 },  // 8000
-    { 1, 1, 8, 1920, 6, 4, 256, 8, 6, _ADC_OSR_128 },  // 16000
-    { 1, 1, 8, 1920, 6, 4, 128, 6, 4, _ADC_OSR_128 },  // 32000
-    { 1, 1, 7, 1680, 7, 2, 128, 7, 2, _ADC_OSR_128 },  // 48000
-    { 1, 1, 7, 560, 5, 6, 256, 5, 12, _ADC_OSR_128 },  // 11025
-    { 1, 1, 7, 560, 5, 3, 256, 5, 6, _ADC_OSR_128 },  // 22050
-    { 1, 1, 7, 560, 5, 3, 128, 5, 3, _ADC_OSR_128 },  // 44100
-};
-
 
 class TLV320AIC3204
 {
@@ -338,6 +335,16 @@ public:
     bool isConnected();
 
     bool reset();
+
+    bool enableLeftDAC();
+    bool disableLeftDAC();
+    bool enableRightDAC();
+    bool disableRightDAC();
+
+    bool enableLeftADC();
+    bool disableLeftADC();
+    bool enableRightADC();
+    bool disableRightADC();
 
 protected:
     bool _writeData(uint8_t address, uint8_t value);
@@ -363,6 +370,28 @@ protected:
     bool setAudioInterface(uint8_t value);
     bool setBitDepth(uint8_t value);
     bool setSampleRate(uint16_t value);
+
+    bool enablePLL();
+    bool disablePLL();
+    bool setPLLP(uint8_t value);
+    bool setPLLR(uint8_t value);
+    bool setPLLJ(uint8_t value);
+    bool setPLLD(uint16_t value);
+
+    bool setPLLCLKIN(uint8_t value);
+    bool setCodecCLKIN(uint8_t value);
+
+    bool enableNDAC();
+    bool setNDAC(uint8_t value);
+    bool enableMDAC();
+    bool setMDAC(uint8_t value);
+    bool setDOSR(uint16_t value);
+
+    bool enableNADC();
+    bool setNADC(uint8_t value);
+    bool enableMADC();
+    bool setMADC(uint8_t value);
+    bool setAOSR(uint8_t value);
 
 private:
     TwoWire *_i2cPort;

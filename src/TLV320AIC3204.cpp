@@ -5,7 +5,8 @@
 #include "TLV320AIC3204.h"
 
 TLV320AIC3204::TLV320AIC3204(uint16_t sample_rate, uint8_t bit_depth, uint8_t addr)
-    : _sample_rate(sample_rate), _bit_depth(bit_depth), _addr(addr) {
+    : _sample_rate(sample_rate), _bit_depth(bit_depth), _addr(addr)
+{
 
 };
 
@@ -95,7 +96,12 @@ bool TLV320AIC3204::_writeRegisterBit(uint8_t page, uint8_t address, uint8_t bit
 
 bool TLV320AIC3204::_writeRegisterBits(uint8_t page, uint8_t address, uint8_t msb, uint8_t lsb, uint8_t value)
 {
-    return _writeRegister(page, address, (_readRegister(page, address) & ~(((1 << (msb - lsb + 1)) - 1) << lsb)) | (value << lsb));
+    uint8_t bits = (msb - lsb) + 1;
+    uint8_t mask = ((1 << bits) - 1) << lsb;
+    uint8_t data = _readRegister(page, address);
+    data &= ~mask; // clear bits
+    data |= (value << lsb) & mask; // set bits
+    return _writeRegister(page, address, data);
 };
 
 bool TLV320AIC3204::reset()
@@ -158,5 +164,183 @@ bool TLV320AIC3204::setBitDepth(uint8_t value)
 
 bool TLV320AIC3204::setSampleRate(uint16_t value)
 {
-    // TODO!
+    size_t count = sizeof(SAMPLE_RATES) / sizeof(SAMPLE_RATES[0]);
+    size_t i;
+    for (i = 0; i < count; i++)
+    {
+        if (SAMPLE_RATES[i] == value) break;
+    }
+    if (i >= count) return false;
+    _sample_rate = value;
+
+    pll_config * config = PLL_CONFIGS[i];
+
+    // Ensure DAC, ADC and PLL are powered down
+    disableLeftDAC();
+    disableRightDAC();
+    disableLeftADC();
+    disableRightADC();
+    disablePLL();
+    delay(1);
+
+    // Set PLL clock scaling registers
+    setPLLP(config->p);
+    setPLLR(config->r);
+    setPLLJ(config->j);
+    setPLLD(config->d);
+
+    // Set mux for PLL input clock source (PLL_CLKIN)
+    setPLLCLKIN(PLL_CLKIN_BCLK);
+
+    // Power up  PLL and wait briefly for PLL lock
+    enablePLL();
+    delay(10);
+
+    // Set mux to route PLL output (PLL_CLK) to CODEC_CLKIN
+    setCodecCLKIN(CODEC_CLKIN_PLL);
+
+    // Configure codec clock dividers for oversampling and DSP
+    setNDAC(config->ndac);
+    enableNDAC();
+    setMDAC(config->mdac);
+    enableMDAC();
+    setDOSR(config->dosr);
+
+    setNADC(config->nadc);
+    enableNADC();
+    setMADC(config->madc);
+    enableMADC();
+    setAOSR(config->aosr);
+};
+
+bool TLV320AIC3204::enablePLL()
+{
+    return _writeRegisterBit(0, TLV320AIC3204_REG_CLOCK_2, 7, true);
+};
+
+bool TLV320AIC3204::disablePLL()
+{
+    return _writeRegisterBit(0, TLV320AIC3204_REG_CLOCK_2, 7, false);
+};
+
+bool TLV320AIC3204::setPLLP(uint8_t value)
+{
+    return _writeRegisterBits(0, TLV320AIC3204_REG_CLOCK_2, 6, 4, value);
+};
+
+bool TLV320AIC3204::setPLLR(uint8_t value)
+{
+    return _writeRegisterBits(0, TLV320AIC3204_REG_CLOCK_2, 2, 0, value);
+};
+
+bool TLV320AIC3204::setPLLJ(uint8_t value)
+{
+    return _writeRegisterBits(0, TLV320AIC3204_REG_CLOCK_3, 5, 0, value);
+};
+
+bool TLV320AIC3204::setPLLD(uint16_t value)
+{
+    if (!_writeRegisterBits(0, TLV320AIC3204_REG_CLOCK_4, 5, 0, (value >> 8) & 0x3F)) return false;
+    return _writeRegister(0, TLV320AIC3204_REG_CLOCK_5, value & 0xFF);
+};
+
+bool TLV320AIC3204::setPLLCLKIN(uint8_t value)
+{
+    return _writeRegisterBits(0, TLV320AIC3204_REG_CLOCK_1, 3, 2, value);
+};
+
+bool TLV320AIC3204::setCodecCLKIN(uint8_t value)
+{
+    return _writeRegisterBits(0, TLV320AIC3204_REG_CLOCK_1, 1, 0, value);
+};
+
+bool TLV320AIC3204::enableNDAC()
+{
+    return _writeRegisterBit(0, TLV320AIC3204_REG_NDAC, 7, true);
+};
+
+bool TLV320AIC3204::setNDAC(uint8_t value)
+{
+    return _writeRegisterBits(0, TLV320AIC3204_REG_NDAC, 6, 0, value);
+};
+
+bool TLV320AIC3204::enableMDAC()
+{
+    return _writeRegisterBit(0, TLV320AIC3204_REG_MDAC, 7, true);
+};
+
+bool TLV320AIC3204::setMDAC(uint8_t value)
+{
+    return _writeRegisterBits(0, TLV320AIC3204_REG_MDAC, 6, 0, value);
+};
+
+bool TLV320AIC3204::setDOSR(uint16_t value)
+{
+    if (!_writeRegisterBits(0, TLV320AIC3204_REG_DAC_OSR_MSB, 1, 0, (value >> 8) & 0x03)) return false;
+    return _writeRegister(0, TLV320AIC3204_REG_DAC_OSR_LSB, value & 0xFF);
+};
+
+bool TLV320AIC3204::enableNADC()
+{
+    return _writeRegisterBit(0, TLV320AIC3204_REG_NADC, 7, true);
+};
+
+bool TLV320AIC3204::setNADC(uint8_t value)
+{
+    return _writeRegisterBits(0, TLV320AIC3204_REG_NADC, 6, 0, value);
+};
+
+bool TLV320AIC3204::enableMADC()
+{
+    return _writeRegisterBit(0, TLV320AIC3204_REG_MADC, 7, true);
+};
+
+bool TLV320AIC3204::setMADC(uint8_t value)
+{
+    return _writeRegisterBits(0, TLV320AIC3204_REG_MADC, 6, 0, value);
+};
+
+bool TLV320AIC3204::setAOSR(uint8_t value)
+{
+    return _writeRegister(0, TLV320AIC3204_REG_ADC_OSR, value);
+};
+
+bool TLV320AIC3204::enableLeftDAC()
+{
+    return _writeRegisterBit(0, TLV320AIC3204_REG_DAC_CHANNEL_1, 7, true);
+};
+
+bool TLV320AIC3204::disableLeftDAC()
+{
+    return _writeRegisterBit(0, TLV320AIC3204_REG_DAC_CHANNEL_1, 7, false);
+};
+
+bool TLV320AIC3204::enableRightDAC()
+{
+    return _writeRegisterBit(0, TLV320AIC3204_REG_DAC_CHANNEL_1, 6, true);
+};
+
+bool TLV320AIC3204::disableRightDAC()
+{
+    return _writeRegisterBit(0, TLV320AIC3204_REG_DAC_CHANNEL_1, 6, false);
+};
+
+bool TLV320AIC3204::enableLeftADC()
+{
+    return _writeRegisterBit(0, TLV320AIC3204_REG_ADC_CHANNEL_1, 7, true);
+};
+
+bool TLV320AIC3204::disableLeftADC()
+{
+    return _writeRegisterBit(0, TLV320AIC3204_REG_ADC_CHANNEL_1, 7, false);
+};
+
+bool TLV320AIC3204::enableRightADC()
+{
+    return _writeRegisterBit(0, TLV320AIC3204_REG_ADC_CHANNEL_1, 6, true);
+};
+
+bool TLV320AIC3204::disableRightADC()
+{
+    return _writeRegisterBit(0, TLV320AIC3204_REG_ADC_CHANNEL_1, 6, false);
 };
