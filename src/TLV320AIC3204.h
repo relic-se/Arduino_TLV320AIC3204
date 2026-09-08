@@ -316,7 +316,8 @@ typedef struct pll_config_t {
     uint8_t aosr;
 } pll_config;
 
-const pll_config PLL_CONFIGS[] = {
+const pll_config PLL_CONFIG_BCLK[] = {
+    // PLLP, PLLR, PLLJ, PLLD, NDAC, MDAC, DOSR, NADC, MADC, AOSR
     { 1, 3, 20, 0, 5, 3, 128, 5, 3, _ADC_OSR_128 },  // 8000
     { 1, 2, 34, 0, 17, 1, 128, 17, 1, _ADC_OSR_128 },  // 16000
     { 1, 2, 34, 0, 17, 1, 128, 17, 1, _ADC_OSR_128 },  // 32000
@@ -324,6 +325,17 @@ const pll_config PLL_CONFIGS[] = {
     { 1, 3, 20, 0, 5, 3, 128, 5, 3, _ADC_OSR_128 },  // 11025
     { 1, 4, 38, 0, 19, 1, 256, 19, 1, _ADC_OSR_256 },  // 22050
     { 1, 2, 38, 0, 19, 1, 128, 19, 1, _ADC_OSR_128 }  // 44100
+};
+
+const pll_config PLL_CONFIG_MCLK[] = {
+    // PLLP, PLLR, PLLJ, PLLD, NDAC, MDAC, DOSR, NADC, MADC, AOSR
+    { 1, 1, 8, 1920, 8, 2, 768, 8, 12, _ADC_OSR_128 },  // 8000
+    { 1, 1, 8, 1920, 6, 4, 256, 8, 6, _ADC_OSR_128 },  // 16000
+    { 1, 1, 8, 1920, 6, 4, 128, 6, 4, _ADC_OSR_128 },  // 32000
+    { 1, 1, 7, 1680, 7, 2, 128, 7, 2, _ADC_OSR_128 },  // 48000
+    { 1, 1, 7, 560, 5, 6, 256, 5, 12, _ADC_OSR_128 },  // 11025
+    { 1, 1, 7, 560, 5, 3, 256, 5, 6, _ADC_OSR_128 },  // 22050
+    { 1, 1, 7, 560, 5, 3, 128, 5, 3, _ADC_OSR_128 },  // 44100
 };
 
 class TLV320AIC3204
@@ -336,15 +348,45 @@ public:
 
     bool reset();
 
+    // DAC
+
+    bool enableDACLoopback();
+    bool disableDACLoopback();
+
+    bool setDACProcessingBlock(uint8_t value);
+
     bool enableLeftDAC();
     bool disableLeftDAC();
     bool enableRightDAC();
     bool disableRightDAC();
 
+    bool setLeftDACPath(uint8_t value);
+    bool setRightDACPath(uint8_t value);
+
+    bool enableLeftDACMute();
+    bool disableLeftDACMute();
+    bool enableRightDACMute();
+    bool disableRightDACMute();
+
+    bool setLeftDACVolume(float value);
+    bool setRightDACVolume(float value);
+
+    // ADC
+
+    bool enableADCLoopback();
+    bool disableADCLoopback();
+
+    bool setADCProcessingBlock(uint8_t value);
+
     bool enableLeftADC();
     bool disableLeftADC();
     bool enableRightADC();
     bool disableRightADC();
+
+    bool enableLeftADCMute();
+    bool disableLeftADCMute();
+    bool enableRightADCMute();
+    bool disableRightADCMute();
 
 protected:
     bool _writeData(uint8_t address, uint8_t value);
@@ -370,6 +412,8 @@ protected:
     bool setAudioInterface(uint8_t value);
     bool setBitDepth(uint8_t value);
     bool setSampleRate(uint16_t value);
+
+    // PLL
 
     bool enablePLL();
     bool disablePLL();

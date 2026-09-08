@@ -173,7 +173,7 @@ bool TLV320AIC3204::setSampleRate(uint16_t value)
     if (i >= count) return false;
     _sample_rate = value;
 
-    pll_config * config = PLL_CONFIGS[i];
+    pll_config * config = PLL_CONFIG_BCLK[i];
 
     // Ensure DAC, ADC and PLL are powered down
     disableLeftDAC();
@@ -212,6 +212,8 @@ bool TLV320AIC3204::setSampleRate(uint16_t value)
     enableMADC();
     setAOSR(config->aosr);
 };
+
+// PLL
 
 bool TLV320AIC3204::enablePLL()
 {
@@ -305,6 +307,23 @@ bool TLV320AIC3204::setAOSR(uint8_t value)
     return _writeRegister(0, TLV320AIC3204_REG_ADC_OSR, value);
 };
 
+// DAC
+
+bool TLV320AIC3204::enableDACLoopback()
+{
+    return _writeRegisterBit(0, TLV320AIC3204_REG_AUDIO_INTERFACE_3, 5, true);
+};
+
+bool TLV320AIC3204::disableDACLoopback()
+{
+    return _writeRegisterBit(0, TLV320AIC3204_REG_AUDIO_INTERFACE_3, 5, false);
+};
+
+bool TLV320AIC3204::setDACProcessingBlock(uint8_t value)
+{
+    return _writeRegisterBits(0, TLV320AIC3204_REG_DAC_PROCESSING_BLOCK, 4, 0, value);
+};
+
 bool TLV320AIC3204::enableLeftDAC()
 {
     return _writeRegisterBit(0, TLV320AIC3204_REG_DAC_CHANNEL_1, 7, true);
@@ -325,6 +344,63 @@ bool TLV320AIC3204::disableRightDAC()
     return _writeRegisterBit(0, TLV320AIC3204_REG_DAC_CHANNEL_1, 6, false);
 };
 
+bool TLV320AIC3204::setLeftDACPath(uint8_t value)
+{
+    return _writeRegisterBits(0, TLV320AIC3204_REG_DAC_CHANNEL_1, 5, 4, value);
+};
+
+bool TLV320AIC3204::setRightDACPath(uint8_t value)
+{
+    return _writeRegisterBits(0, TLV320AIC3204_REG_DAC_CHANNEL_1, 3, 2, value);
+};
+
+bool TLV320AIC3204::enableLeftDACMute()
+{
+    return _writeRegisterBit(0, TLV320AIC3204_REG_DAC_CHANNEL_2, 3, true);
+};
+
+bool TLV320AIC3204::disableLeftDACMute()
+{
+    return _writeRegisterBit(0, TLV320AIC3204_REG_DAC_CHANNEL_2, 3, false);
+};
+
+bool TLV320AIC3204::enableRightDACMute()
+{
+    return _writeRegisterBit(0, TLV320AIC3204_REG_DAC_CHANNEL_2, 2, true);
+};
+
+bool TLV320AIC3204::disableRightDACMute()
+{
+    return _writeRegisterBit(0, TLV320AIC3204_REG_DAC_CHANNEL_2, 2, false);
+};
+
+bool TLV320AIC3204::setLeftDACVolume(float value)
+{
+    return _writeRegisterBits(0, TLV320AIC3204_REG_LEFT_DAC_VOLUME, 8, 0, constrain(round(value * 2), -127, 48));
+};
+
+bool TLV320AIC3204::setRightDACVolume(float value)
+{
+    return _writeRegisterBits(0, TLV320AIC3204_REG_RIGHT_DAC_VOLUME, 8, 0, constrain(round(value * 2), -127, 48));
+};
+
+// ADC
+
+bool TLV320AIC3204::enableADCLoopback()
+{
+    return _writeRegisterBit(0, TLV320AIC3204_REG_AUDIO_INTERFACE_3, 4, true);
+};
+
+bool TLV320AIC3204::disableADCLoopback()
+{
+    return _writeRegisterBit(0, TLV320AIC3204_REG_AUDIO_INTERFACE_3, 4, false);
+};
+
+bool TLV320AIC3204::setADCProcessingBlock(uint8_t value)
+{
+    return _writeRegisterBits(0, TLV320AIC3204_REG_ADC_PROCESSING_BLOCK, 4, 0, value);
+};
+
 bool TLV320AIC3204::enableLeftADC()
 {
     return _writeRegisterBit(0, TLV320AIC3204_REG_ADC_CHANNEL_1, 7, true);
@@ -343,4 +419,24 @@ bool TLV320AIC3204::enableRightADC()
 bool TLV320AIC3204::disableRightADC()
 {
     return _writeRegisterBit(0, TLV320AIC3204_REG_ADC_CHANNEL_1, 6, false);
+};
+
+bool TLV320AIC3204::enableLeftADCMute()
+{
+    return _writeRegisterBit(0, TLV320AIC3204_REG_ADC_CHANNEL_2, 7, true);
+};
+
+bool TLV320AIC3204::disableLeftADCMute()
+{
+    return _writeRegisterBit(0, TLV320AIC3204_REG_ADC_CHANNEL_2, 7, false);
+};
+
+bool TLV320AIC3204::enableRightADCMute()
+{
+    return _writeRegisterBit(0, TLV320AIC3204_REG_ADC_CHANNEL_2, 3, true);
+};
+
+bool TLV320AIC3204::disableRightADCMute()
+{
+    return _writeRegisterBit(0, TLV320AIC3204_REG_ADC_CHANNEL_2, 3, false);
 };
