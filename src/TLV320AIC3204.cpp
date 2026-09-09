@@ -43,16 +43,16 @@ bool TLV320AIC3204::isConnected()
 bool TLV320AIC3204::_writeData(uint8_t address, uint8_t value)
 {
     _i2cPort->beginTransmission(_addr);
-    _i2cPort->write((reg << 1) | 0x01);
+    _i2cPort->write((address << 1) | 0x01);
     _i2cPort->write(value);
     return _i2cPort->endTransmission() == 0;
 };
 
 bool TLV320AIC3204::_setPage(uint8_t value)
 {
-    if (value == _page) return;
+    if (value == _page) return true;
     _page = value;
-    _writeData(TLV320AIC3204_REG_PAGE, value);
+    return _writeData(TLV320AIC3204_REG_PAGE, value);
 };
 
 uint8_t TLV320AIC3204::_readRegister(uint8_t page, uint8_t address)
@@ -79,7 +79,7 @@ uint8_t TLV320AIC3204::_readRegisterBits(uint8_t page, uint8_t address, uint8_t 
 
 bool TLV320AIC3204::_writeRegister(uint8_t page, uint8_t address, uint8_t value)
 {
-    setPage(page);
+    if (!_setPage(page)) return false;
     return _writeData(address, value);
 };
 
@@ -106,8 +106,8 @@ bool TLV320AIC3204::_writeRegisterBits(uint8_t page, uint8_t address, uint8_t ms
 
 bool TLV320AIC3204::_writeSignedRegisterBits(uint8_t page, uint8_t address, uint8_t msb, uint8_t lsb, int8_t value)
 {
-    _writeRegisterBits(page, address, msb - 1, lsb, (uint8_t) abs(value));
-    _writeRegisterBit(page, address, msb, value < 0);
+    if (!_writeRegisterBits(page, address, msb - 1, lsb, (uint8_t) abs(value))) return false;
+    return _writeRegisterBit(page, address, msb, value < 0);
 };
 
 bool TLV320AIC3204::_writeVolumeRegisterBits(uint8_t page, uint8_t address, int8_t value, bool mute, const float * table, uint8_t table_size)
@@ -121,7 +121,7 @@ bool TLV320AIC3204::_writeVolumeRegisterBits(uint8_t page, uint8_t address, int8
 
     if (index == table_size && !mute) index--;
     
-    _writeRegisterBits(page, address, 6, 0, index);
+    return _writeRegisterBits(page, address, 6, 0, index);
 };
 
 bool TLV320AIC3204::reset()
@@ -193,44 +193,48 @@ bool TLV320AIC3204::setSampleRate(uint16_t value)
     if (i >= count) return false;
     _sample_rate = value;
 
-    pll_config * config = PLL_CONFIG_BCLK[i];
+    const pll_config config = PLL_CONFIG_BCLK[i];
+
+    bool result = true;
 
     // Ensure DAC, ADC and PLL are powered down
-    disableLeftDAC();
-    disableRightDAC();
-    disableLeftADC();
-    disableRightADC();
-    disablePLL();
+    result &= disableLeftDAC();
+    result &= disableRightDAC();
+    result &= disableLeftADC();
+    result &= disableRightADC();
+    result &= disablePLL();
     delay(1);
 
     // Set PLL clock scaling registers
-    setPLLP(config->p);
-    setPLLR(config->r);
-    setPLLJ(config->j);
-    setPLLD(config->d);
+    result &= setPLLP(config.p);
+    result &= setPLLR(config.r);
+    result &= setPLLJ(config.j);
+    result &= setPLLD(config.d);
 
     // Set mux for PLL input clock source (PLL_CLKIN)
-    setPLLCLKIN(PLL_CLKIN_BCLK);
+    result &= setPLLCLKIN(PLL_CLKIN_BCLK);
 
     // Power up  PLL and wait briefly for PLL lock
-    enablePLL();
+    result &= enablePLL();
     delay(10);
 
     // Set mux to route PLL output (PLL_CLK) to CODEC_CLKIN
-    setCodecCLKIN(CODEC_CLKIN_PLL);
+    result &= setCodecCLKIN(CODEC_CLKIN_PLL);
 
     // Configure codec clock dividers for oversampling and DSP
-    setNDAC(config->ndac);
-    enableNDAC();
-    setMDAC(config->mdac);
-    enableMDAC();
-    setDOSR(config->dosr);
+    result &= setNDAC(config.ndac);
+    result &= enableNDAC();
+    result &= setMDAC(config.mdac);
+    result &= enableMDAC();
+    result &= setDOSR(config.dosr);
 
-    setNADC(config->nadc);
-    enableNADC();
-    setMADC(config->madc);
-    enableMADC();
-    setAOSR(config->aosr);
+    result &= setNADC(config.nadc);
+    result &= enableNADC();
+    result &= setMADC(config.madc);
+    result &= enableMADC();
+    result &= setAOSR(config.aosr);
+
+    return result;
 };
 
 // PLL
@@ -763,7 +767,7 @@ bool TLV320AIC3204::_updateFloating()
     return _writeRegister(1, TLV320AIC3204_REG_FLOATING_INPUT, value);
 };
 
-bool TLV320AIC3204::connectLeftInput(uint8_t input, uint8_t impedance = IMPEDANCE_10K, bool balanced = false)
+bool TLV320AIC3204::connectLeftInput(uint8_t input, uint8_t impedance, bool balanced)
 {
     if (input == INPUT_1 && balanced) return false;
     if (input > 2) impedance = DISCONNECTED;
@@ -776,7 +780,7 @@ bool TLV320AIC3204::connectLeftInput(uint8_t input, uint8_t impedance = IMPEDANC
     return _updateFloating();
 };
 
-bool TLV320AIC3204::connectRightInput(uint8_t input, uint8_t impedance = IMPEDANCE_10K, bool balanced = false)
+bool TLV320AIC3204::connectRightInput(uint8_t input, uint8_t impedance, bool balanced)
 {
     if (input == INPUT_2 && balanced) return false;
     if (input > 2) impedance = DISCONNECTED;
