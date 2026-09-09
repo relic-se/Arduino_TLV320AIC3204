@@ -74,23 +74,10 @@ void setup()
     // codec.disableLeftHeadphoneOutputMute();
     // codec.disableRightHeadphoneOutputMute();
 
-    // Connect IN1 to MICPGA
-
-    codec.connectLeftInput(INPUT_1, IMPEDANCE_20K);
-    codec.setLeftInputGain(6.0); // dB
-
-    codec.connectRightInput(INPUT_1, IMPEDANCE_20K);
-    codec.setRightInputGain(6.0); // dB
-
-    // Setup ADC Input
-    codec.setLeftADCVolume(0.0); // dB
-    codec.setRightADCVolume(0.0); // dB
-
     // Setup I2S Bus
 
-    i2s.setDIN(0);
-    i2s.setDOUT(1);
-    i2s.setBCLK(2); // NOTE: LRCLK = BCLK + 1
+    i2s.setDATA(0);
+    i2s.setBCLK(1); // NOTE: LRCLK = BCLK + 1
     i2s.setBitsPerSample(16);
     i2s.setFrequency(44100);
     i2s.begin();
