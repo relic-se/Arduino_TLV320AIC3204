@@ -11,6 +11,8 @@ TLV320AIC3204 codec; // defaults to 16 bit, 44.1 kHz
 void setup()
 {
     Serial.begin(115200);
+    while (!Serial);
+    
     Serial.println("Example 3 - Passthrough");
 
     Wire.begin();

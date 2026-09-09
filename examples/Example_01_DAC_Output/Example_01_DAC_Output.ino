@@ -28,6 +28,8 @@ size_t count = 0;
 void setup()
 {
     Serial.begin(115200);
+    while (!Serial);
+
     Serial.println("Example 1 - DAC Output");
 
     Wire.begin();
@@ -81,7 +83,6 @@ void setup()
     i2s.setBitsPerSample(16);
     i2s.setFrequency(44100);
     i2s.begin();
-
 }
 
 void loop()

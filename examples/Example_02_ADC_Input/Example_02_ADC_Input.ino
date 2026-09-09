@@ -22,6 +22,8 @@ int16_t buffer[BLOCKS_SIZE];
 void setup()
 {
     Serial.begin(115200);
+    while (!Serial);
+    
     Serial.println("Example 2 - ADC Input");
 
     Wire.begin();
@@ -65,7 +67,6 @@ void setup()
     i2s.setBitsPerSample(16);
     i2s.setFrequency(44100);
     i2s.begin();
-
 }
 
 void loop()

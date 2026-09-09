@@ -20,6 +20,8 @@ I2S i2s(INPUT_PULLUP); // INPUT_PULLUP = Bidirectional
 void setup()
 {
     Serial.begin(115200);
+    while (!Serial);
+    
     Serial.println("Example 4 - Loopback");
 
     Wire.begin();
