@@ -3,10 +3,10 @@
 // SPDX-License-Identifier: GPLv3
 
 // I2S Bus Configuration:
-// DIN <- GPIO0
-// DOUT -> GPIO1
-// BCLK <- GPIO2
-// LRCLK <- GPIO3  # LRCLK = BCLK + 1
+// BCLK <- GPIO6
+// LRCLK <- GPIO7  # LRCLK = BCLK + 1
+// DIN <- GPIO8
+// DOUT -> GPIO9
 
 #include <I2S.h>
 #include <Wire.h>
@@ -24,6 +24,8 @@ void setup()
     
     Serial.println("Example 4 - Loopback");
 
+    Wire.setSDA(20);
+    Wire.setSCL(21);
     Wire.begin();
 
     // Initialize Codec
@@ -89,9 +91,9 @@ void setup()
 
     // Setup I2S Bus
 
-    i2s.setDIN(0);
-    i2s.setDOUT(1);
-    i2s.setBCLK(2); // NOTE: LRCLK = BCLK + 1
+    i2s.setBCLK(6); // NOTE: LRCLK = BCLK + 1
+    i2s.setDIN(8);
+    i2s.setDOUT(9);
     i2s.setBitsPerSample(16);
     i2s.setFrequency(44100);
     i2s.begin();

@@ -15,6 +15,8 @@ void setup()
     
     Serial.println("Example 3 - Passthrough");
 
+    Wire.setSDA(20);
+    Wire.setSCL(21);
     Wire.begin();
 
     // Initialize Codec
