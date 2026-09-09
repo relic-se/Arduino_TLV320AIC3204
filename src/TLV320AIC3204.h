@@ -283,9 +283,9 @@ const float UINT6_VOLUME_TABLE[] = {
 #define SOURCE_AVDD 0
 #define SOURCE_LDOIN 1
 
-#define INPUT_1 0
+#define INPUT_1 2
 #define INPUT_2 1
-#define INPUT_3 2
+#define INPUT_3 0
 
 #define DISCONNECTED 0b00
 
@@ -316,7 +316,7 @@ typedef struct pll_config_t {
     uint8_t aosr;
 } pll_config;
 
-const pll_config PLL_CONFIG_BCLK[] = {
+const pll_config PLL_CONFIG_BCLK[] = { // 16 bit
     // PLLP, PLLR, PLLJ, PLLD, NDAC, MDAC, DOSR, NADC, MADC, AOSR
     { 1, 3, 20, 0, 5, 3, 128, 5, 3, _ADC_OSR_128 },  // 8000
     { 1, 2, 34, 0, 17, 1, 128, 17, 1, _ADC_OSR_128 },  // 16000
@@ -327,7 +327,7 @@ const pll_config PLL_CONFIG_BCLK[] = {
     { 1, 2, 38, 0, 19, 1, 128, 19, 1, _ADC_OSR_128 }  // 44100
 };
 
-const pll_config PLL_CONFIG_MCLK[] = {
+const pll_config PLL_CONFIG_MCLK[] = { // 16 bit
     // PLLP, PLLR, PLLJ, PLLD, NDAC, MDAC, DOSR, NADC, MADC, AOSR
     { 1, 1, 8, 1920, 8, 2, 768, 8, 12, _ADC_OSR_128 },  // 8000
     { 1, 1, 8, 1920, 6, 4, 256, 8, 6, _ADC_OSR_128 },  // 16000
@@ -388,6 +388,99 @@ public:
     bool enableRightADCMute();
     bool disableRightADCMute();
 
+    bool setLeftADCVolume(float value);
+    bool setRightADCVolume(float value);
+
+    // Headphone Output
+
+    bool enableLeftHeadphoneOutput();
+    bool disableLeftHeadphoneOutput();
+    bool enableRightHeadphoneOutput();
+    bool disableRightHeadphoneOutput();
+
+    bool enableLeftHeadphoneOutputMute();
+    bool disableLeftHeadphoneOutputMute();
+    bool enableRightHeadphoneOutputMute();
+    bool disableRightHeadphoneOutputMute();
+
+    bool setLeftHeadphoneOutputGain(int8_t value);
+    bool setRightHeadphoneOutputGain(int8_t value);
+
+    // Headphone Output Routing
+
+    bool enableLeftDACtoLeftHeadphoneOutput();
+    bool disableLeftDACtoLeftHeadphoneOutput();
+    bool enableRightDACtoRightHeadphoneOutput();
+    bool disableRightDACtoRightHeadphoneOutput();
+
+    bool enableLeftInputtoLeftHeadphoneOutput();
+    bool disableLeftInputtoLeftHeadphoneOutput();
+    bool enableRightInputtoRightHeadphoneOutput();
+    bool disableRightInputtoRightHeadphoneOutput();
+
+    bool enableLeftInput1toLeftHeadphoneOutput();
+    bool disableLeftInput1toLeftHeadphoneOutput();
+    bool enableRightInput1toRightHeadphoneOutput();
+    bool disableRightInput1toRightHeadphoneOutput();
+
+    bool setLeftInput1toLeftHeadphoneOutputVolume(float value);
+    bool setRightInput1toRightHeadphoneOutputVolume(float value);
+
+    // Line Output
+
+    bool enableLeftLineOutput();
+    bool disableLeftLineOutput();
+    bool enableRightLineOutput();
+    bool disableRightLineOutput();
+
+    bool enableLeftLineOutputMute();
+    bool disableLeftLineOutputMute();
+    bool enableRightLineOutputMute();
+    bool disableRightLineOutputMute();
+
+    bool setLeftLineOutputGain(int8_t value);
+    bool setRightLineOutputGain(int8_t value);
+
+    // Line Output Routing
+
+    bool enableLeftDACtoLeftLineOutput();
+    bool disableLeftDACtoLeftLineOutput();
+    bool enableRightDACtoRightLineOutput();
+    bool disableRightDACtoRightLineOutput();
+
+    bool enableLeftInputtoLeftLineOutput();
+    bool disableLeftInputtoLeftLineOutput();
+    bool enableRightInputtoRightLineOutput();
+    bool disableRightInputtoRightLineOutput();
+
+    // MICBIAS
+
+    bool enableMicBias();
+    bool disableMicBias();
+
+    bool setMicBiasMode(uint8_t value);
+
+    bool setMicBiasSourceAVDD();
+    bool setMicBiasSourceLDOIN();
+
+    // Input
+
+    bool connectLeftInput(uint8_t input, uint8_t impedance = IMPEDANCE_10K, bool balanced = false);
+    bool connectRightInput(uint8_t input, uint8_t impedance = IMPEDANCE_10K, bool balanced = false);
+
+    bool setLeftInputGain(float value);
+    bool setRightInputGain(float value);
+
+    // Input Passthrough
+
+    bool enableLeftInputPassthrough();
+    bool disableLeftInputPassthrough();
+    bool enableRightInputPassthrough();
+    bool disableRightInputPassthrough();
+
+    bool setLeftInputPassthroughVolume(float value);
+    bool setRightInputPassthroughVolume(float value);
+
 protected:
     bool _writeData(uint8_t address, uint8_t value);
     bool _setPage(uint8_t value);
@@ -399,6 +492,8 @@ protected:
     bool _writeRegister(uint8_t page, uint8_t address, uint8_t value);
     bool _writeRegisterBit(uint8_t page, uint8_t address, uint8_t bit, bool value);
     bool _writeRegisterBits(uint8_t page, uint8_t address, uint8_t msb, uint8_t lsb, uint8_t value);
+    bool _writeSignedRegisterBits(uint8_t page, uint8_t address, uint8_t msb, uint8_t lsb, int8_t value);
+    bool _writeVolumeRegisterBits(uint8_t page, uint8_t address, int8_t value, bool mute, const float * table, uint8_t table_size);
 
     bool enablePowerIsolation();
     bool enableAvddLdo();
@@ -436,6 +531,10 @@ protected:
     bool enableMADC();
     bool setMADC(uint8_t value);
     bool setAOSR(uint8_t value);
+
+    // Input
+
+    bool _updateFloating();
 
 private:
     TwoWire *_i2cPort;

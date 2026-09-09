@@ -104,6 +104,26 @@ bool TLV320AIC3204::_writeRegisterBits(uint8_t page, uint8_t address, uint8_t ms
     return _writeRegister(page, address, data);
 };
 
+bool TLV320AIC3204::_writeSignedRegisterBits(uint8_t page, uint8_t address, uint8_t msb, uint8_t lsb, int8_t value)
+{
+    _writeRegisterBits(page, address, msb - 1, lsb, (uint8_t) abs(value));
+    _writeRegisterBit(page, address, msb, value < 0);
+};
+
+bool TLV320AIC3204::_writeVolumeRegisterBits(uint8_t page, uint8_t address, int8_t value, bool mute, const float * table, uint8_t table_size)
+{
+    // value = constrain(value, table[table_size - 1], table[0])
+
+    uint8_t index = 0;
+    do {
+        if (value >= table[index]) break;
+    } while (++index < table_size);
+
+    if (index == table_size && !mute) index--;
+    
+    _writeRegisterBits(page, address, 6, 0, index);
+};
+
 bool TLV320AIC3204::reset()
 {
     bool result = _writeRegisterBit(0, TLV320AIC3204_REG_SOFTWARE_RESET, 0, true);
@@ -376,12 +396,12 @@ bool TLV320AIC3204::disableRightDACMute()
 
 bool TLV320AIC3204::setLeftDACVolume(float value)
 {
-    return _writeRegisterBits(0, TLV320AIC3204_REG_LEFT_DAC_VOLUME, 8, 0, constrain(round(value * 2), -127, 48));
+    return _writeSignedRegisterBits(0, TLV320AIC3204_REG_LEFT_DAC_VOLUME, 7, 0, constrain(round(value * 2), -127, 48));
 };
 
 bool TLV320AIC3204::setRightDACVolume(float value)
 {
-    return _writeRegisterBits(0, TLV320AIC3204_REG_RIGHT_DAC_VOLUME, 8, 0, constrain(round(value * 2), -127, 48));
+    return _writeSignedRegisterBits(0, TLV320AIC3204_REG_RIGHT_DAC_VOLUME, 7, 0, constrain(round(value * 2), -127, 48));
 };
 
 // ADC
@@ -439,4 +459,379 @@ bool TLV320AIC3204::enableRightADCMute()
 bool TLV320AIC3204::disableRightADCMute()
 {
     return _writeRegisterBit(0, TLV320AIC3204_REG_ADC_CHANNEL_2, 3, false);
+};
+
+bool TLV320AIC3204::setLeftADCVolume(float value)
+{
+    return _writeSignedRegisterBits(0, TLV320AIC3204_REG_LEFT_ADC_VOLUME, 6, 0, constrain(round(value * 2), -24, 40));
+};
+
+bool TLV320AIC3204::setRightADCVolume(float value)
+{
+    return _writeSignedRegisterBits(0, TLV320AIC3204_REG_RIGHT_ADC_VOLUME, 6, 0, constrain(round(value * 2), -24, 40));
+};
+
+// Headphone Output
+
+bool TLV320AIC3204::enableLeftHeadphoneOutput()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_OUTPUT_DRIVER_POWER, 5, true);
+};
+
+bool TLV320AIC3204::disableLeftHeadphoneOutput()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_OUTPUT_DRIVER_POWER, 5, false);
+};
+
+bool TLV320AIC3204::enableRightHeadphoneOutput()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_OUTPUT_DRIVER_POWER, 4, true);
+};
+
+bool TLV320AIC3204::disableRightHeadphoneOutput()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_OUTPUT_DRIVER_POWER, 4, false);
+};
+
+bool TLV320AIC3204::enableLeftHeadphoneOutputMute()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_HPL_GAIN, 6, true);
+};
+
+bool TLV320AIC3204::disableLeftHeadphoneOutputMute()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_HPL_GAIN, 6, false);
+};
+
+bool TLV320AIC3204::enableRightHeadphoneOutputMute()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_HPR_GAIN, 6, true);
+};
+
+bool TLV320AIC3204::disableRightHeadphoneOutputMute()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_HPR_GAIN, 6, false);
+};
+
+bool TLV320AIC3204::setLeftHeadphoneOutputGain(int8_t value)
+{
+    return _writeSignedRegisterBits(1, TLV320AIC3204_REG_HPL_GAIN, 5, 0, constrain(value, -6, 29));
+};
+
+bool TLV320AIC3204::setRightHeadphoneOutputGain(int8_t value)
+{
+    return _writeSignedRegisterBits(1, TLV320AIC3204_REG_HPR_GAIN, 5, 0, constrain(value, -6, 29));
+};
+
+// Headphone Output Routing
+
+bool TLV320AIC3204::enableLeftDACtoLeftHeadphoneOutput()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_HPL_ROUTING, 3, true);
+};
+
+bool TLV320AIC3204::disableLeftDACtoLeftHeadphoneOutput()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_HPL_ROUTING, 3, false);
+};
+
+bool TLV320AIC3204::enableRightDACtoRightHeadphoneOutput()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_HPR_ROUTING, 3, true);
+};
+
+bool TLV320AIC3204::disableRightDACtoRightHeadphoneOutput()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_HPR_ROUTING, 3, false);
+};
+
+bool TLV320AIC3204::enableLeftInputtoLeftHeadphoneOutput()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_HPL_ROUTING, 1, true);
+};
+
+bool TLV320AIC3204::disableLeftInputtoLeftHeadphoneOutput()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_HPL_ROUTING, 1, false);
+};
+
+bool TLV320AIC3204::enableRightInputtoRightHeadphoneOutput()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_HPR_ROUTING, 1, true);
+};
+
+bool TLV320AIC3204::disableRightInputtoRightHeadphoneOutput()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_HPR_ROUTING, 1, false);
+};
+
+bool TLV320AIC3204::enableLeftInput1toLeftHeadphoneOutput()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_HPL_ROUTING, 2, true);
+};
+
+bool TLV320AIC3204::disableLeftInput1toLeftHeadphoneOutput()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_HPL_ROUTING, 2, false);
+};
+
+bool TLV320AIC3204::enableRightInput1toRightHeadphoneOutput()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_HPR_ROUTING, 2, true);
+};
+
+bool TLV320AIC3204::disableRightInput1toRightHeadphoneOutput()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_HPR_ROUTING, 2, false);
+};
+
+bool TLV320AIC3204::setLeftInput1toLeftHeadphoneOutputVolume(float value)
+{
+    return _writeVolumeRegisterBits(1, TLV320AIC3204_REG_IN1L_TO_HPL_VOLUME, value, true, UINT7_VOLUME_TABLE, sizeof(UINT7_VOLUME_TABLE) / sizeof(UINT7_VOLUME_TABLE[0]));
+};
+
+bool TLV320AIC3204::setRightInput1toRightHeadphoneOutputVolume(float value)
+{
+    return _writeVolumeRegisterBits(1, TLV320AIC3204_REG_IN1R_TO_HPR_VOLUME, value, true, UINT7_VOLUME_TABLE, sizeof(UINT7_VOLUME_TABLE) / sizeof(UINT7_VOLUME_TABLE[0]));
+};
+
+// Line Output
+
+bool TLV320AIC3204::enableLeftLineOutput()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_OUTPUT_DRIVER_POWER, 3, true);
+};
+
+bool TLV320AIC3204::disableLeftLineOutput()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_OUTPUT_DRIVER_POWER, 3, false);
+};
+
+bool TLV320AIC3204::enableRightLineOutput()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_OUTPUT_DRIVER_POWER, 2, true);
+};
+
+bool TLV320AIC3204::disableRightLineOutput()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_OUTPUT_DRIVER_POWER, 2, false);
+};
+
+bool TLV320AIC3204::enableLeftLineOutputMute()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_LOL_GAIN, 6, true);
+};
+
+bool TLV320AIC3204::disableLeftLineOutputMute()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_LOL_GAIN, 6, false);
+};
+
+bool TLV320AIC3204::enableRightLineOutputMute()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_LOR_GAIN, 6, true);
+};
+
+bool TLV320AIC3204::disableRightLineOutputMute()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_LOR_GAIN, 6, false);
+};
+
+bool TLV320AIC3204::setLeftLineOutputGain(int8_t value)
+{
+    return _writeSignedRegisterBits(1, TLV320AIC3204_REG_LOL_GAIN, 5, 0, constrain(value, -6, 29));
+};
+
+bool TLV320AIC3204::setRightLineOutputGain(int8_t value)
+{
+    return _writeSignedRegisterBits(1, TLV320AIC3204_REG_LOR_GAIN, 5, 0, constrain(value, -6, 29));
+};
+
+// Line Output Routing
+
+bool TLV320AIC3204::enableLeftDACtoLeftLineOutput()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_LOL_ROUTING, 3, true);
+};
+
+bool TLV320AIC3204::disableLeftDACtoLeftLineOutput()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_LOL_ROUTING, 3, false);
+};
+
+bool TLV320AIC3204::enableRightDACtoRightLineOutput()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_LOR_ROUTING, 3, true);
+};
+
+bool TLV320AIC3204::disableRightDACtoRightLineOutput()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_LOR_ROUTING, 3, false);
+};
+
+bool TLV320AIC3204::enableLeftInputtoLeftLineOutput()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_LOL_ROUTING, 1, true);
+};
+
+bool TLV320AIC3204::disableLeftInputtoLeftLineOutput()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_LOL_ROUTING, 1, false);
+};
+
+bool TLV320AIC3204::enableRightInputtoRightLineOutput()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_LOR_ROUTING, 1, true);
+};
+
+bool TLV320AIC3204::disableRightInputtoRightLineOutput()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_LOR_ROUTING, 1, false);
+};
+
+// MICBIAS
+
+bool TLV320AIC3204::enableMicBias()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_MICBIAS, 6, true);
+};
+
+bool TLV320AIC3204::disableMicBias()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_MICBIAS, 6, false);
+};
+
+bool TLV320AIC3204::setMicBiasMode(uint8_t value)
+{
+    return _writeRegisterBits(1, TLV320AIC3204_REG_MICBIAS, 5, 4, value);
+};
+
+bool TLV320AIC3204::setMicBiasSourceAVDD()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_MICBIAS, 3, false);
+};
+
+bool TLV320AIC3204::setMicBiasSourceLDOIN()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_MICBIAS, 3, true);
+};
+
+// Input
+
+bool TLV320AIC3204::_updateFloating()
+{
+    uint8_t left_micpga_pos = _readRegister(1, TLV320AIC3204_REG_LEFT_MICPGA_POS);
+    uint8_t left_micpga_neg = _readRegister(1, TLV320AIC3204_REG_LEFT_MICPGA_NEG);
+    uint8_t right_micpga_pos = _readRegister(1, TLV320AIC3204_REG_RIGHT_MICPGA_POS);
+    uint8_t right_micpga_neg = _readRegister(1, TLV320AIC3204_REG_RIGHT_MICPGA_NEG);
+
+    uint8_t in1l_to_left_input_pos = (left_micpga_pos >> 6) & 0b11;
+    uint8_t in2l_to_left_input_pos = (left_micpga_pos >> 4) & 0b11;
+    uint8_t in3l_to_left_input_pos = (left_micpga_pos >> 2) & 0b11;
+
+    uint8_t in2r_to_left_input_neg = (left_micpga_neg >> 4) & 0b11;
+    uint8_t in3r_to_left_input_neg = (left_micpga_neg >> 2) & 0b11;
+
+    uint8_t in1r_to_right_input_pos = (right_micpga_pos >> 6) & 0b11;
+    uint8_t in2r_to_right_input_pos = (right_micpga_pos >> 4) & 0b11;
+    uint8_t in3r_to_right_input_pos = (right_micpga_pos >> 2) & 0b11;
+
+    uint8_t in1l_to_right_input_neg = (right_micpga_neg >> 4) & 0b11;
+    uint8_t in3l_to_right_input_neg = (right_micpga_neg >> 2) & 0b11;
+
+    bool in1l_floating = (
+        in1l_to_left_input_pos == DISCONNECTED
+        && in1l_to_right_input_neg == DISCONNECTED
+    );
+    bool in1r_floating = in1r_to_right_input_pos == DISCONNECTED;
+    bool in2l_floating = in2l_to_left_input_pos == DISCONNECTED;
+    bool in2r_floating = (
+        in2r_to_left_input_neg == DISCONNECTED
+        && in2r_to_right_input_pos == DISCONNECTED
+    );
+    bool in3l_floating = (
+        in3l_to_left_input_pos == DISCONNECTED
+        && in3l_to_right_input_neg == DISCONNECTED
+    );
+    bool in3r_floating = (
+        in3r_to_left_input_neg == DISCONNECTED
+        && in3r_to_right_input_pos == DISCONNECTED
+    );
+
+    uint8_t value = ((uint8_t) in1l_floating << 7) | ((uint8_t) in1r_floating << 6) | ((uint8_t) in2l_floating << 5) | ((uint8_t) in2r_floating << 4) | ((uint8_t) in3l_floating << 3) | ((uint8_t) in3r_floating << 2);
+
+    return _writeRegister(1, TLV320AIC3204_REG_FLOATING_INPUT, value);
+};
+
+bool TLV320AIC3204::connectLeftInput(uint8_t input, uint8_t impedance = IMPEDANCE_10K, bool balanced = false)
+{
+    if (input == INPUT_1 && balanced) return false;
+    if (input > 2) impedance = DISCONNECTED;
+
+    if (!_writeRegister(1, TLV320AIC3204_REG_LEFT_MICPGA_POS, impedance << (2 * (input + 1)))) return false;
+
+    if (!balanced) input = 2; // common mode
+    if (!_writeRegister(1, TLV320AIC3204_REG_LEFT_MICPGA_NEG, impedance << (2 * (input + 1)))) return false;
+
+    return _updateFloating();
+};
+
+bool TLV320AIC3204::connectRightInput(uint8_t input, uint8_t impedance = IMPEDANCE_10K, bool balanced = false)
+{
+    if (input == INPUT_2 && balanced) return false;
+    if (input > 2) impedance = DISCONNECTED;
+
+    if (!_writeRegister(1, TLV320AIC3204_REG_RIGHT_MICPGA_POS, impedance << (2 * (input + 1)))) return false;
+
+    if (!balanced) input = 2; // common mode
+    else if (input == INPUT_1) input = 1;
+    if (!_writeRegister(1, TLV320AIC3204_REG_RIGHT_MICPGA_NEG, impedance << (2 * (input + 1)))) return false;
+
+    return _updateFloating();
+};
+
+bool TLV320AIC3204::setLeftInputGain(float value)
+{
+    uint8_t reg_value = constrain(round(value * 2), 0, 95);
+    if (value <= 0) reg_value |= 0x80; // gain disabled
+    return _writeRegister(1, TLV320AIC3204_REG_LEFT_MICPGA_GAIN, reg_value);
+};
+
+bool TLV320AIC3204::setRightInputGain(float value)
+{
+    uint8_t reg_value = constrain(round(value * 2), 0, 95);
+    if (value <= 0) reg_value |= 0x80; // gain disabled
+    return _writeRegister(1, TLV320AIC3204_REG_RIGHT_MICPGA_GAIN, reg_value);
+};
+
+// Input Passthrough
+
+bool TLV320AIC3204::enableLeftInputPassthrough()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_OUTPUT_DRIVER_POWER, 1, true);
+};
+
+bool TLV320AIC3204::disableLeftInputPassthrough()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_OUTPUT_DRIVER_POWER, 1, false);
+};
+
+bool TLV320AIC3204::enableRightInputPassthrough()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_OUTPUT_DRIVER_POWER, 0, true);
+};
+
+bool TLV320AIC3204::disableRightInputPassthrough()
+{
+    return _writeRegisterBit(1, TLV320AIC3204_REG_OUTPUT_DRIVER_POWER, 0, false);
+};
+
+bool TLV320AIC3204::setLeftInputPassthroughVolume(float value)
+{
+    return _writeVolumeRegisterBits(1, TLV320AIC3204_REG_MIXER_LEFT_VOLUME, value, true, UINT6_VOLUME_TABLE, sizeof(UINT6_VOLUME_TABLE) / sizeof(UINT6_VOLUME_TABLE[0]));
+};
+
+bool TLV320AIC3204::setRightInputPassthroughVolume(float value)
+{
+    return _writeVolumeRegisterBits(1, TLV320AIC3204_REG_MIXER_RIGHT_VOLUME, value, true, UINT6_VOLUME_TABLE, sizeof(UINT6_VOLUME_TABLE) / sizeof(UINT6_VOLUME_TABLE[0]));
 };

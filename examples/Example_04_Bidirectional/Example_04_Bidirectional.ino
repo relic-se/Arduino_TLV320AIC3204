@@ -1,3 +1,0 @@
-// SPDX-FileCopyrightText: Copyright (c) 2026 Cooper Dalrymple
-//
-// SPDX-License-Identifier: GPLv3
