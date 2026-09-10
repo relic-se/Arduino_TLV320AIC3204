@@ -343,7 +343,7 @@ class TLV320AIC3204
 
 public:
     TLV320AIC3204(uint16_t sample_rate = 44100, uint8_t bit_depth = 16, uint8_t addr = TLV320AIC3204_ADDR);
-    bool begin(TwoWire &wirePort = Wire);
+    bool begin(pin_size_t resetPin = -1, TwoWire &wirePort = Wire);
     bool isConnected();
 
     bool reset();
@@ -537,6 +537,7 @@ protected:
     bool _updateFloating();
 
 private:
+    pin_size_t _resetPin;
     TwoWire *_i2cPort;
     uint16_t _sample_rate;
     uint8_t _bit_depth;

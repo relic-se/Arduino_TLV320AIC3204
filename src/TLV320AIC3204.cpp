@@ -10,9 +10,17 @@ TLV320AIC3204::TLV320AIC3204(uint16_t sample_rate, uint8_t bit_depth, uint8_t ad
 
 };
 
-bool TLV320AIC3204::begin(TwoWire &wirePort)
+bool TLV320AIC3204::begin(pin_size_t resetPin, TwoWire &wirePort)
 {
+    _resetPin = resetPin;
     _i2cPort = &wirePort;
+
+    if (_resetPin >= 0) {
+        pinMode(_resetPin, OUTPUT);
+        digitalWrite(_resetPin, HIGH);
+        delay(2);
+    }
+
     if (!isConnected()) return false;
     if (!reset()) return false;
 
@@ -126,9 +134,17 @@ bool TLV320AIC3204::_writeVolumeRegisterBits(uint8_t page, uint8_t address, int8
 
 bool TLV320AIC3204::reset()
 {
-    bool result = _writeRegisterBit(0, TLV320AIC3204_REG_SOFTWARE_RESET, 0, true);
-    if (result) delay(10);
-    return result;
+    if (_resetPin >= 0) {
+        digitalWrite(_resetPin, LOW);
+        delay(2);
+        digitalWrite(_resetPin, HIGH);
+        delay(2);
+        return true;
+    } else {
+        bool result = _writeRegisterBit(0, TLV320AIC3204_REG_SOFTWARE_RESET, 0, true);
+        if (result) delay(10);
+        return result;
+    }
 };
 
 bool TLV320AIC3204::enablePowerIsolation()

@@ -2,9 +2,18 @@
 //
 // SPDX-License-Identifier: GPLv3
 
+// I2C Configuration:
+// RST <- GPIO4
+// SDA0 <-> GPIO20
+// SCL0 <- GPIO21
+
 #include <Wire.h>
 
 #include <TLV320AIC3204.h>
+
+#define RESET_PIN   4
+#define I2C_SDA_PIN 20
+#define I2C_SCL_PIN 21
 
 TLV320AIC3204 codec; // defaults to 16 bit, 44.1 kHz
 
@@ -15,13 +24,13 @@ void setup()
     
     Serial.println("Example 3 - Passthrough");
 
-    Wire.setSDA(20);
-    Wire.setSCL(21);
+    Wire.setSDA(I2C_SDA_PIN);
+    Wire.setSCL(I2C_SCL_PIN);
     Wire.begin();
 
     // Initialize Codec
 
-    if (!codec.begin()) // Begin communication over I2C
+    if (!codec.begin(RESET_PIN)) // Begin communication over I2C
     {
         Serial.println("The device did not respond. Please check wiring.");
         while (1); // Freeze

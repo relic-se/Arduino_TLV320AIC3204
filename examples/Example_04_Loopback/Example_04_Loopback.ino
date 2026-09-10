@@ -2,7 +2,12 @@
 //
 // SPDX-License-Identifier: GPLv3
 
-// I2S Bus Configuration:
+// I2C Configuration:
+// RST <- GPIO4
+// SDA0 <-> GPIO20
+// SCL0 <- GPIO21
+
+// I2S Configuration:
 // BCLK <- GPIO6
 // LRCLK <- GPIO7  # LRCLK = BCLK + 1
 // DIN <- GPIO8
@@ -12,6 +17,14 @@
 #include <Wire.h>
 
 #include <TLV320AIC3204.h>
+
+#define RESET_PIN   4
+#define I2C_SDA_PIN 20
+#define I2C_SCL_PIN 21
+
+#define I2S_BCLK_PIN 6
+#define I2S_DIN_PIN  8
+#define I2S_DOUT_PIN 9
 
 TLV320AIC3204 codec; // defaults to 16 bit, 44.1 kHz
 
@@ -24,13 +37,13 @@ void setup()
     
     Serial.println("Example 4 - Loopback");
 
-    Wire.setSDA(20);
-    Wire.setSCL(21);
+    Wire.setSDA(I2C_SDA_PIN);
+    Wire.setSCL(I2C_SCL_PIN);
     Wire.begin();
 
     // Initialize Codec
 
-    if (!codec.begin()) // Begin communication over I2C
+    if (!codec.begin(RESET_PIN)) // Begin communication over I2C
     {
         Serial.println("The device did not respond. Please check wiring.");
         while (1); // Freeze
@@ -91,9 +104,9 @@ void setup()
 
     // Setup I2S Bus
 
-    i2s.setBCLK(6); // NOTE: LRCLK = BCLK + 1
-    i2s.setDIN(8);
-    i2s.setDOUT(9);
+    i2s.setBCLK(I2S_BCLK_PIN); // NOTE: LRCLK = BCLK + 1
+    i2s.setDIN(I2S_DIN_PIN);
+    i2s.setDOUT(I2S_DOUT_PIN);
     i2s.setBitsPerSample(16);
     i2s.setFrequency(44100);
     i2s.begin();
