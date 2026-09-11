@@ -2,10 +2,14 @@
 //
 // SPDX-License-Identifier: GPLv3
 
+// Hardware configuration intended for use with μChameleon (https://github.com/relic-se/uChameleon_Hardware)
+
 // I2C Configuration:
 // RST <- GPIO4
 // SDA0 <-> GPIO20
 // SCL0 <- GPIO21
+
+// True Bypass Relay <- GPIO10
 
 #include <Wire.h>
 
@@ -14,6 +18,8 @@
 #define RESET_PIN   4
 #define I2C_SDA_PIN 20
 #define I2C_SCL_PIN 21
+
+#define BYPASS_PIN 10
 
 TLV320AIC3204 codec; // defaults to 16 bit, 44.1 kHz
 
@@ -76,6 +82,11 @@ void setup()
 
     // codec.disableLeftHeadphoneOutputMute();
     // codec.disableRightHeadphoneOutputMute();
+
+    // Disable True Bypass Relay
+    
+    pinMode(BYPASS_PIN, OUTPUT);
+    digitalWrite(BYPASS_PIN, HIGH);
 }
 
 void loop()

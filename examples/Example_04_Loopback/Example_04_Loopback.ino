@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: GPLv3
 
+// Hardware configuration intended for use with μChameleon (https://github.com/relic-se/uChameleon_Hardware)
+
 // I2C Configuration:
 // RST <- GPIO4
 // SDA0 <-> GPIO20
@@ -12,6 +14,8 @@
 // LRCLK <- GPIO7  # LRCLK = BCLK + 1
 // DIN <- GPIO8
 // DOUT -> GPIO9
+
+// True Bypass Relay <- GPIO10
 
 #include <I2S.h>
 #include <Wire.h>
@@ -25,6 +29,8 @@
 #define I2S_BCLK_PIN 6
 #define I2S_DIN_PIN  8
 #define I2S_DOUT_PIN 9
+
+#define BYPASS_PIN 10
 
 TLV320AIC3204 codec; // defaults to 16 bit, 44.1 kHz
 
@@ -110,6 +116,11 @@ void setup()
     i2s.setBitsPerSample(16);
     i2s.setFrequency(44100);
     i2s.begin();
+
+    // Disable True Bypass Relay
+    
+    pinMode(BYPASS_PIN, OUTPUT);
+    digitalWrite(BYPASS_PIN, HIGH);
 }
 
 void loop()
