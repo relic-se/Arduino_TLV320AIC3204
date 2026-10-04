@@ -31,7 +31,7 @@
 #define BYPASS_PIN 10
 
 const int frequency = 440; // Hz
-const int amplitude = 500;
+const int amplitude = (int)(((2 << (16 - 1)) - 1) * 0.75);
 const int sampleRate = 44100; // Hz
 
 const int halfPeriod = sampleRate / frequency; // half wavelength of square wave
