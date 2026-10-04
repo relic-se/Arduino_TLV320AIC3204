@@ -35,7 +35,7 @@
 TLV320AIC3204 codec; // defaults to 16 bit, 44.1 kHz
 
 I2S i2s(INPUT);
-int16_t buffer[BLOCKS_SIZE];
+int16_t buffer[BUFFER_SIZE];
 
 void setup()
 {
