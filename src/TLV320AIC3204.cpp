@@ -51,7 +51,7 @@ bool TLV320AIC3204::isConnected()
 bool TLV320AIC3204::_writeData(uint8_t address, uint8_t value)
 {
     _i2cPort->beginTransmission(_addr);
-    _i2cPort->write((address << 1) | 0x01);
+    _i2cPort->write(address);
     _i2cPort->write(value);
     return _i2cPort->endTransmission() == 0;
 };
@@ -68,7 +68,7 @@ uint8_t TLV320AIC3204::_readRegister(uint8_t page, uint8_t address)
     _setPage(page);
     
     _i2cPort->beginTransmission(_addr);
-    _i2cPort->write(address << 1);
+    _i2cPort->write(address);
     _i2cPort->endTransmission(false);
 
     _i2cPort->requestFrom(_addr, 1);
