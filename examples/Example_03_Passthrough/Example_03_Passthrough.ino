@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: GPLv3
 
+// Routes input 1 to the line output in the analog domain, without using the ADC, DAC or I2S bus.
+
 // Hardware configuration intended for use with μChameleon (https://github.com/relic-se/uChameleon_Hardware)
 
 // I2C Configuration:
@@ -27,7 +29,7 @@ void setup()
 {
     Serial.begin(115200);
     while (!Serial);
-    
+
     Serial.println("Example 3 - Passthrough");
 
     Wire.setSDA(I2C_SDA_PIN);
@@ -45,46 +47,33 @@ void setup()
 
     // Direct Passthrough of Input 1 to Headphones
 
-    // codec.enableLeftInput1toLeftHeadphoneOutput();
-    // codec.setLeftInput1toLeftHeadphoneOutputVolume(0.0); // dB
-
-    // codec.enableRightInput1toRightHeadphoneOutput();
-    // codec.setRightInput1toRightHeadphoneOutputVolume(0.0); // dB
+    // codec.enableInput1toHeadphoneOutput();
+    // codec.setInput1toHeadphoneOutputVolume(0.0); // dB
 
     // Enable mic input and connect to desired source
 
-    codec.connectLeftInput(INPUT_1);
-    codec.setLeftInputGain(0.0); // dB
+    codec.connectInput(TLV320AIC3204_INPUT_1);
+    codec.setInputGain(0.0); // dB
 
-    codec.connectRightInput(INPUT_1);
-    codec.setRightInputGain(0.0); // dB
+    // Setup Passthrough Input Mixer
 
-    // Setup Passsthrough Input Mixer
-
-    codec.enableLeftInputtoLeftLineOutput();
-    codec.enableRightInputtoRightLineOutput();
+    codec.setInputPassthroughVolume(0.0); // dB
+    codec.enableInputPassthrough();
+    codec.enableInputtoLineOutput();
 
     // Line Output
 
-    codec.enableLeftLineOutput();
-    codec.enableRightLineOutput();
-
-    codec.disableLeftLineOutputMute();
-    codec.disableRightLineOutputMute();
+    codec.enableLineOutput();
+    codec.disableLineOutputMute();
 
     // Headphone Output
 
-    // codec.enableLeftInputtoLeftHeadphoneOutput();
-    // codec.enableRightInputtoRightHeadphoneOutput();
-
-    // codec.enableLeftHeadphoneOutput();
-    // codec.enableRightHeadphoneOutput();
-
-    // codec.disableLeftHeadphoneOutputMute();
-    // codec.disableRightHeadphoneOutputMute();
+    // codec.enableInputtoHeadphoneOutput();
+    // codec.enableHeadphoneOutput();
+    // codec.disableHeadphoneOutputMute();
 
     // Disable True Bypass Relay
-    
+
     pinMode(BYPASS_PIN, OUTPUT);
     digitalWrite(BYPASS_PIN, HIGH);
 }

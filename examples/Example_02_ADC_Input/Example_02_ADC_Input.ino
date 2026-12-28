@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: GPLv3
 
+// Prints the level of the signal on input 1.
+
 // Hardware configuration intended for use with μChameleon (https://github.com/relic-se/uChameleon_Hardware)
 
 // I2C Configuration:
@@ -41,7 +43,7 @@ void setup()
 {
     Serial.begin(115200);
     while (!Serial);
-    
+
     Serial.println("Example 2 - ADC Input");
 
     Wire.setSDA(I2C_SDA_PIN);
@@ -59,37 +61,28 @@ void setup()
 
     // Connect IN1L to Left MICPGA and IN1R to Right MICPGA
 
-    codec.connectLeftInput(INPUT_1, IMPEDANCE_20K);
-    codec.setLeftInputGain(6.0); // dB
-
-    codec.connectRightInput(INPUT_1, IMPEDANCE_20K);
-    codec.setRightInputGain(6.0); // dB
+    codec.connectInput(TLV320AIC3204_INPUT_1, TLV320AIC3204_IMPEDANCE_20K);
+    codec.setInputGain(6.0); // dB
 
     // Setup ADC Input
 
-    // BUG: DAC must be enabled for ADC functionality
-    codec.enableLeftDAC();
-    codec.enableRightDAC();
+    // NOTE: DAC must be enabled for ADC functionality
+    codec.enableDAC();
 
-    codec.setLeftADCVolume(0.0); // dB
-    codec.setRightADCVolume(0.0); // dB
-
-    codec.enableLeftADC();
-    codec.enableRightADC();
-
-    codec.disableLeftADCMute();
-    codec.disableRightADCMute();
+    codec.setADCVolume(0.0); // dB
+    codec.enableADC();
+    codec.disableADCMute();
 
     // Setup I2S Bus
 
     i2s.setBCLK(I2S_BCLK_PIN); // NOTE: LRCLK = BCLK + 1
     i2s.setDATA(I2S_DOUT_PIN);
-    i2s.setBitsPerSample(16);
-    i2s.setFrequency(44100);
+    i2s.setBitsPerSample(codec.getBitDepth());
+    i2s.setFrequency(codec.getSampleRate());
     i2s.begin();
 
     // Disable True Bypass Relay
-    
+
     pinMode(BYPASS_PIN, OUTPUT);
     digitalWrite(BYPASS_PIN, HIGH);
 }
@@ -104,10 +97,11 @@ void loop()
         buffer[i++] = r;
     } while (i < BUFFER_SIZE);
 
-    l = r = 0;
+    // Average level of each channel
+    int32_t left = 0, right = 0;
     for (i = 0; i < BUFFER_SIZE; i += 2) {
-        l += abs(buffer[i]) / BUFFER_SIZE;
-        r += abs(buffer[i + 1]) / BUFFER_SIZE;
+        left += abs(buffer[i]);
+        right += abs(buffer[i + 1]);
     }
-    Serial.printf("%d %d\r\n", l, r);
+    Serial.printf("%d %d\r\n", (int)(left / (BUFFER_SIZE / 2)), (int)(right / (BUFFER_SIZE / 2)));
 }
