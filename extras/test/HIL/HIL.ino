@@ -1,0 +1,540 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Cooper Dalrymple
+//
+// SPDX-License-Identifier: GPLv3
+
+// Hardware-in-the-loop test of the library on a μChameleon (https://github.com/relic-se/uChameleon_Hardware)
+// with a Raspberry Pi Pico (1 or 2) and the arduino-pico core.
+//
+// Setup:
+// 1. Patch the output jack of the pedal to its input jack with an instrument cable.
+// 2. Upload this sketch and open the serial monitor. The test starts once the monitor is open and
+//    runs again when anything is sent to the device.
+//
+// The checks are in three groups:
+// - Registers: every setting is written to the codec and read back.
+// - Clocking: the codec powers up and passes a clean tone with each clock source and sample rate.
+// - Levels: a tone is played through the DAC and recorded through the ADC while each volume
+//   control in the path is changed, and the change of the recorded level is measured.
+//
+// Each check prints a line starting with [PASS] or [FAIL] and the run ends with a line starting
+// with HIL-END which reports the number of failed checks.
+
+// I2C Configuration:
+// RST <- GPIO4
+// SDA0 <-> GPIO20
+// SCL0 <- GPIO21
+
+// I2S Configuration:
+// MCLK <- GPIO5
+// BCLK <- GPIO6
+// LRCLK <- GPIO7  # LRCLK = BCLK + 1
+// DIN <- GPIO8
+// DOUT -> GPIO9
+
+// True Bypass Relay <- GPIO10
+
+#include <I2S.h>
+#include <Wire.h>
+
+#include <TLV320AIC3204.h>
+
+#define RESET_PIN   4
+#define I2C_SDA_PIN 20
+#define I2C_SCL_PIN 21
+
+#define I2S_MCLK_PIN 5
+#define I2S_BCLK_PIN 6
+#define I2S_DIN_PIN  8 // Data input of the codec (DAC)
+#define I2S_DOUT_PIN 9 // Data output of the codec (ADC)
+
+#define BYPASS_PIN 10
+
+#define MCLK_MULTIPLIER 256
+
+// Signal
+#define TONE_FREQUENCY 1000 // Hz, rounded to a whole number of cycles in the table
+#define TONE_AMPLITUDE 0.25 // of full scale
+#define TABLE_SIZE     400  // samples
+#define DAC_VOLUME     -6.0 // dB
+
+// Limits
+#define LEVEL_MIN       -50.0 // dBFS, the recorded tone must be at least this loud
+#define THD_N_MAX       -40.0 // dB, everything in the recording that is not the tone
+#define STEP_TOLERANCE  1.0   // dB, error allowed in the change of level of a volume control
+#define MUTE_MIN        40.0  // dB, a muted control must lower the tone by at least this much
+
+// Status flags
+#define REG_ADC_FLAGS 36 // Page 0, bit 6: left ADC powered
+#define REG_DAC_FLAGS 37 // Page 0, bit 7: left DAC powered
+
+// Gives access to the registers of the device
+class TestCodec : public TLV320AIC3204
+{
+
+public:
+    using TLV320AIC3204::TLV320AIC3204;
+
+    int readRegister(uint8_t page, uint8_t address)
+    {
+        uint8_t value;
+        return _readRegister(page, address, value) ? value : -1;
+    }
+
+};
+
+struct ClockTest {
+    const char *name;
+    tlv320aic3204_clock_source_t source;
+    uint32_t sampleRate;
+    uint8_t bitDepth;
+};
+
+const ClockTest clockTests[] = {
+    { "BCLK 16-bit 48000", TLV320AIC3204_CLOCK_BCLK, 48000, 16 },
+    { "BCLK 16-bit 44100", TLV320AIC3204_CLOCK_BCLK, 44100, 16 },
+    { "BCLK 16-bit 16000", TLV320AIC3204_CLOCK_BCLK, 16000, 16 },
+    { "BCLK 32-bit 48000", TLV320AIC3204_CLOCK_BCLK, 48000, 32 },
+    { "BCLK 32-bit 8000", TLV320AIC3204_CLOCK_BCLK, 8000, 32 },
+    { "MCLK direct 48000", TLV320AIC3204_CLOCK_MCLK_DIRECT, 48000, 16 },
+    { "MCLK direct 44100", TLV320AIC3204_CLOCK_MCLK_DIRECT, 44100, 16 },
+    { "MCLK direct 16000", TLV320AIC3204_CLOCK_MCLK_DIRECT, 16000, 16 },
+    { "MCLK PLL 48000", TLV320AIC3204_CLOCK_MCLK, 48000, 16 },
+    { "MCLK PLL 44100", TLV320AIC3204_CLOCK_MCLK, 44100, 16 },
+    { "MCLK PLL 8000", TLV320AIC3204_CLOCK_MCLK, 8000, 16 }
+};
+
+// The configuration used to test the volume controls
+const ClockTest levelTest = { "BCLK 16-bit 48000", TLV320AIC3204_CLOCK_BCLK, 48000, 16 };
+
+struct Measurement {
+    float level; // dBFS, level of the recorded tone
+    float thdN;  // dB, everything else in the recording relative to the tone
+};
+
+I2S i2s(INPUT_PULLUP); // INPUT_PULLUP = Bidirectional
+bool i2sRunning = false;
+
+int16_t sineTable[TABLE_SIZE];
+int16_t cosineTable[TABLE_SIZE];
+
+int passed = 0;
+int failed = 0;
+
+void check(const char *group, const char *name, bool ok, const String &detail = "")
+{
+    if (ok) passed++;
+    else failed++;
+    Serial.print(ok ? "[PASS] " : "[FAIL] ");
+    Serial.print(group);
+    Serial.print(": ");
+    Serial.print(name);
+    if (detail.length()) {
+        Serial.print(" (");
+        Serial.print(detail);
+        Serial.print(")");
+    }
+    Serial.println();
+}
+
+bool isNear(float a, float b, float tolerance = 0.01)
+{
+    return fabs(a - b) <= tolerance;
+}
+
+// Registers
+
+void testRegisters()
+{
+    const char *group = "registers";
+    TestCodec codec;
+
+    // Reset
+    check(group, "begin with hardware reset", codec.begin(RESET_PIN));
+    codec.enableLineOutput();
+    check(group, "hardware reset restores defaults", codec.reset() && !codec.isLineOutputEnabled());
+    check(group, "begin with software reset", codec.begin());
+    codec.enableLineOutput();
+    check(group, "software reset restores defaults", codec.reset() && !codec.isLineOutputEnabled());
+    check(group, "begin after reset", codec.begin(RESET_PIN));
+
+    // Defaults set by begin
+    check(group, "DAC volume starts at -63.5 dB", isNear(codec.getDACVolume(), -63.5), String(codec.getDACVolume()));
+    check(group, "ADC volume starts at -12 dB", isNear(codec.getADCVolume(), -12.0), String(codec.getADCVolume()));
+    check(group, "DAC starts muted", codec.isLeftDACMuted() && codec.isRightDACMuted());
+    check(group, "ADC starts muted", codec.isLeftADCMuted() && codec.isRightADCMuted());
+    check(group, "audio interface", codec.getAudioInterface() == TLV320AIC3204_AUDIO_INTERFACE_I2S);
+    check(group, "PLL powered", (codec.readRegister(0, 0x05) & 0x80) != 0);
+
+    // Volumes
+    const float dacVolumes[] = { -63.5, -30.0, -0.5, 0.0, 0.5, 24.0 };
+    for (float value : dacVolumes) {
+        codec.setLeftDACVolume(value);
+        codec.setRightDACVolume(-value / 4);
+        check(group, "DAC volume", isNear(codec.getLeftDACVolume(), value) && isNear(codec.getRightDACVolume(), -value / 4, 0.26), String(value));
+    }
+    check(group, "DAC volume is two's complement", codec.setDACVolume(-0.5) && codec.readRegister(0, 0x41) == 0xFF);
+
+    const float adcVolumes[] = { -12.0, -0.5, 0.0, 20.0 };
+    for (float value : adcVolumes) {
+        codec.setADCVolume(value);
+        check(group, "ADC volume", isNear(codec.getLeftADCVolume(), value) && isNear(codec.getRightADCVolume(), value), String(value));
+    }
+
+    const int8_t gains[] = { -6, -1, 0, 29 };
+    for (int8_t value : gains) {
+        codec.setHeadphoneOutputGain(value);
+        codec.setLineOutputGain(value);
+        check(group, "output gain",
+            codec.getLeftHeadphoneOutputGain() == value && codec.getRightHeadphoneOutputGain() == value
+            && codec.getLeftLineOutputGain() == value && codec.getRightLineOutputGain() == value,
+            String(value));
+    }
+    check(group, "output gain keeps mute", codec.isHeadphoneOutputMuted() && codec.isLineOutputMuted());
+
+    const float inputGains[] = { 0.0, 0.5, 6.0, 47.5 };
+    for (float value : inputGains) {
+        codec.setInputGain(value);
+        check(group, "input gain", isNear(codec.getLeftInputGain(), value) && isNear(codec.getRightInputGain(), value), String(value));
+    }
+
+    const float passthroughVolumes[] = { 0.0, -0.4, -12.0, -30.1 };
+    for (float value : passthroughVolumes) {
+        codec.setInputPassthroughVolume(value);
+        check(group, "input passthrough volume", isNear(codec.getLeftInputPassthroughVolume(), value) && isNear(codec.getRightInputPassthroughVolume(), value), String(value));
+    }
+    codec.setInputPassthroughVolume(-40.0);
+    check(group, "input passthrough volume mutes", isNear(codec.getInputPassthroughVolume(), TLV320AIC3204_VOLUME_MUTED) && codec.readRegister(1, 0x18) == 40);
+
+    const float input1Volumes[] = { 0.0, -0.5, -30.1, -72.3 };
+    for (float value : input1Volumes) {
+        codec.setInput1toHeadphoneOutputVolume(value);
+        check(group, "input 1 to headphone volume", isNear(codec.getLeftInput1toLeftHeadphoneOutputVolume(), value) && isNear(codec.getRightInput1toRightHeadphoneOutputVolume(), value), String(value));
+    }
+    codec.setInput1toHeadphoneOutputVolume(-80.0);
+    check(group, "input 1 to headphone volume mutes", isNear(codec.getInput1toHeadphoneOutputVolume(), TLV320AIC3204_VOLUME_MUTED) && codec.readRegister(1, 0x16) == 117);
+
+    // Switches
+    check(group, "DAC enable", codec.enableLeftDAC() && codec.isLeftDACEnabled() && !codec.isRightDACEnabled());
+    check(group, "DAC disable", codec.enableDAC() && codec.disableLeftDAC() && !codec.isLeftDACEnabled() && codec.isRightDACEnabled());
+    codec.disableDAC();
+    check(group, "DAC mute", codec.disableDACMute() && !codec.isDACMuted() && codec.enableRightDACMute() && codec.isRightDACMuted() && !codec.isLeftDACMuted());
+    check(group, "DAC path", codec.setLeftDACPath(TLV320AIC3204_DAC_PATH_MIXED) && codec.setRightDACPath(TLV320AIC3204_DAC_PATH_SWAPPED)
+        && codec.getLeftDACPath() == TLV320AIC3204_DAC_PATH_MIXED && codec.getRightDACPath() == TLV320AIC3204_DAC_PATH_SWAPPED);
+    codec.setDACPath(TLV320AIC3204_DAC_PATH_NORMAL);
+    check(group, "ADC mute", codec.disableADCMute() && !codec.isADCMuted() && codec.enableLeftADCMute() && codec.isLeftADCMuted() && !codec.isRightADCMuted());
+    check(group, "loopback", codec.enableDACLoopback() && codec.isDACLoopbackEnabled() && !codec.isADCLoopbackEnabled()
+        && codec.disableDACLoopback() && codec.enableADCLoopback() && codec.isADCLoopbackEnabled() && !codec.isDACLoopbackEnabled());
+    codec.disableADCLoopback();
+    check(group, "processing blocks", codec.setDACProcessingBlock(2) && codec.getDACProcessingBlock() == 2 && codec.setADCProcessingBlock(2) && codec.getADCProcessingBlock() == 2);
+    codec.setDACProcessingBlock(1);
+    codec.setADCProcessingBlock(1);
+
+    check(group, "headphone routing",
+        codec.enableDACtoHeadphoneOutput() && codec.enableLeftInputtoLeftHeadphoneOutput() && codec.enableRightInput1toRightHeadphoneOutput()
+        && codec.readRegister(1, 0x0C) == 0x0A && codec.readRegister(1, 0x0D) == 0x0C);
+    codec.disableDACtoHeadphoneOutput();
+    codec.disableInputtoHeadphoneOutput();
+    codec.disableInput1toHeadphoneOutput();
+    check(group, "line routing",
+        codec.enableLeftDACtoLeftLineOutput() && codec.enableRightInputtoRightLineOutput()
+        && codec.readRegister(1, 0x0E) == 0x08 && codec.readRegister(1, 0x0F) == 0x02);
+    codec.disableDACtoLineOutput();
+    codec.disableInputtoLineOutput();
+    check(group, "output power", codec.enableLeftLineOutput() && codec.enableRightInputPassthrough() && codec.readRegister(1, 0x09) == 0x09
+        && codec.isLineOutputEnabled() && !codec.isRightLineOutputEnabled() && !codec.isHeadphoneOutputEnabled());
+    codec.disableLineOutput();
+    codec.disableInputPassthrough();
+
+    check(group, "MICBIAS", codec.setMicBiasMode(TLV320AIC3204_MICBIAS_MODE_2V5) && codec.setMicBiasSource(TLV320AIC3204_SOURCE_LDOIN)
+        && codec.getMicBiasMode() == TLV320AIC3204_MICBIAS_MODE_2V5 && codec.getMicBiasSource() == TLV320AIC3204_SOURCE_LDOIN && !codec.isMicBiasEnabled());
+    codec.setMicBiasMode(TLV320AIC3204_MICBIAS_MODE_1V25);
+    codec.setMicBiasSourceAVDD();
+
+    // Inputs
+    check(group, "unbalanced input", codec.connectInput(TLV320AIC3204_INPUT_1, TLV320AIC3204_IMPEDANCE_20K)
+        && codec.readRegister(1, 0x34) == 0x80 && codec.readRegister(1, 0x36) == 0x80
+        && codec.readRegister(1, 0x37) == 0x80 && codec.readRegister(1, 0x39) == 0x80
+        && codec.readRegister(1, 0x3A) == 0x3C);
+    check(group, "balanced input", codec.connectLeftInput(TLV320AIC3204_INPUT_2, TLV320AIC3204_IMPEDANCE_40K, true)
+        && codec.readRegister(1, 0x34) == 0x30 && codec.readRegister(1, 0x36) == 0x30);
+    check(group, "unsupported balanced input", !codec.connectLeftInput(TLV320AIC3204_INPUT_1, TLV320AIC3204_IMPEDANCE_10K, true)
+        && !codec.connectRightInput(TLV320AIC3204_INPUT_2, TLV320AIC3204_IMPEDANCE_10K, true));
+    check(group, "disconnect input", codec.disconnectInput() && codec.readRegister(1, 0x34) == 0x00 && codec.readRegister(1, 0x3A) == 0xFC);
+
+    // Requests which are not possible
+    check(group, "rejects sample rate above 48000", !codec.setSampleRate(96000) && codec.getSampleRate() == 44100);
+    check(group, "rejects bit depth of 18", !codec.setBitDepth(18) && codec.getBitDepth() == 16);
+    TestCodec slow(8000, 16);
+    check(group, "rejects 8000 from a 16-bit BCLK", !slow.begin(RESET_PIN));
+}
+
+// Audio
+
+void buildTables(uint32_t sampleRate)
+{
+    int cycles = (int)((float)TONE_FREQUENCY * TABLE_SIZE / sampleRate + 0.5);
+    if (cycles < 1) cycles = 1;
+    for (int i = 0; i < TABLE_SIZE; i++) {
+        double phase = TWO_PI * cycles * i / TABLE_SIZE;
+        sineTable[i] = (int16_t)(sin(phase) * 32767);
+        cosineTable[i] = (int16_t)(cos(phase) * 32767);
+    }
+}
+
+bool startBus(const ClockTest &test)
+{
+    if (i2sRunning) i2s.end();
+    i2sRunning = false;
+
+    i2s.setSysClk(test.sampleRate); // Adjust the system clock for an exact sample rate
+    i2s.setBCLK(I2S_BCLK_PIN); // NOTE: LRCLK = BCLK + 1
+    i2s.setDOUT(I2S_DIN_PIN);
+    i2s.setDIN(I2S_DOUT_PIN);
+    i2s.setMCLK(I2S_MCLK_PIN);
+    i2s.setMCLKmult(MCLK_MULTIPLIER);
+    i2s.setBitsPerSample(test.bitDepth);
+    i2s.setFrequency(test.sampleRate);
+    if (!i2s.begin()) return false;
+    i2sRunning = true;
+
+    buildTables(test.sampleRate);
+    delay(50); // The clocks need to be running before the codec is configured
+    return true;
+}
+
+// Configures the codec with the signal path of the pedal in mono: balanced input 2 to the left ADC
+// and the left DAC to the left line output.
+bool startCodec(TestCodec &codec, const ClockTest &test)
+{
+    bool result = true;
+    switch (test.source) {
+        case TLV320AIC3204_CLOCK_BCLK:
+            result &= codec.setClockBCLK();
+            break;
+        case TLV320AIC3204_CLOCK_MCLK:
+            result &= codec.setClockMCLK(test.sampleRate * MCLK_MULTIPLIER);
+            break;
+        case TLV320AIC3204_CLOCK_MCLK_DIRECT:
+            result &= codec.setClockMCLKDirect(MCLK_MULTIPLIER);
+            break;
+    }
+    result &= codec.begin(RESET_PIN);
+
+    result &= codec.connectLeftInput(TLV320AIC3204_INPUT_2, TLV320AIC3204_IMPEDANCE_40K, true);
+    result &= codec.setLeftInputGain(0.0);
+
+    result &= codec.enableLeftDAC();
+    result &= codec.enableLeftDACtoLeftLineOutput();
+    result &= codec.setLeftDACVolume(DAC_VOLUME);
+    result &= codec.disableLeftDACMute();
+
+    result &= codec.setLeftADCVolume(0.0);
+    result &= codec.enableLeftADC();
+    result &= codec.disableLeftADCMute();
+
+    result &= codec.enableLeftLineOutput();
+    result &= codec.setLeftLineOutputGain(0);
+    result &= codec.disableLeftLineOutputMute();
+
+    delay(100);
+    return result;
+}
+
+// Plays the tone and records the left channel
+Measurement measure(const ClockTest &test)
+{
+    uint32_t settle = (test.sampleRate / 2 / TABLE_SIZE + 1) * TABLE_SIZE;
+    uint32_t count = (test.sampleRate / TABLE_SIZE) * TABLE_SIZE;
+    int32_t gain = (int32_t)(TONE_AMPLITUDE * 32767);
+
+    int64_t sum = 0, sumSquares = 0, sumSine = 0, sumCosine = 0;
+
+    digitalWrite(BYPASS_PIN, HIGH); // Disable true bypass
+    for (uint32_t i = 0; i < settle + count; i++) {
+        uint32_t index = i % TABLE_SIZE;
+        int16_t output = (int16_t)((sineTable[index] * gain) >> 15);
+        int32_t input;
+
+        if (test.bitDepth == 16) {
+            int16_t left, right;
+            i2s.write16(output, output);
+            i2s.read16(&left, &right);
+            input = left;
+        } else {
+            int32_t left, right;
+            i2s.write32((int32_t)output << 16, (int32_t)output << 16);
+            i2s.read32(&left, &right);
+            input = left >> 16;
+        }
+
+        if (i < settle) continue;
+        sum += input;
+        sumSquares += (int64_t)input * input;
+        sumSine += (int64_t)input * sineTable[index];
+        sumCosine += (int64_t)input * cosineTable[index];
+    }
+    digitalWrite(BYPASS_PIN, LOW);
+
+    // The table holds a whole number of cycles, so the tone falls on a single frequency
+    double mean = (double)sum / count;
+    double inPhase = (double)sumSine / count / 32767;
+    double quadrature = (double)sumCosine / count / 32767;
+    double amplitude = 2 * sqrt(inPhase * inPhase + quadrature * quadrature);
+    double tonePower = amplitude * amplitude / 2;
+    double totalPower = (double)sumSquares / count - mean * mean;
+    double otherPower = totalPower - tonePower;
+
+    Measurement result;
+    result.level = 20 * log10(max(amplitude, 1e-3) / 32768);
+    result.thdN = 10 * log10(max(otherPower, 1e-6) / max(tonePower, 1e-6));
+    return result;
+}
+
+String describe(const Measurement &m)
+{
+    return String(m.level, 1) + " dBFS, THD+N " + String(m.thdN, 1) + " dB";
+}
+
+void testClocking()
+{
+    const char *group = "clocking";
+
+    for (const ClockTest &test : clockTests) {
+        String name = String(test.name);
+        if (!startBus(test)) {
+            check(group, (name + ": I2S bus").c_str(), false);
+            continue;
+        }
+
+        TestCodec codec(test.sampleRate, test.bitDepth);
+        check(group, (name + ": configure").c_str(), startCodec(codec, test));
+
+        // The DAC and ADC only power up when their clocks are valid
+        int dacFlags = codec.readRegister(0, REG_DAC_FLAGS);
+        int adcFlags = codec.readRegister(0, REG_ADC_FLAGS);
+        check(group, (name + ": DAC powered").c_str(), dacFlags >= 0 && (dacFlags & 0x80), String(dacFlags, HEX));
+        check(group, (name + ": ADC powered").c_str(), adcFlags >= 0 && (adcFlags & 0x40), String(adcFlags, HEX));
+
+        // A codec which is not synchronized with the bus drops or repeats samples
+        Measurement m = measure(test);
+        check(group, (name + ": tone").c_str(), m.level > LEVEL_MIN && m.thdN < THD_N_MAX, describe(m));
+    }
+}
+
+void checkStep(const char *name, const Measurement &reference, float expected)
+{
+    Measurement m = measure(levelTest);
+    float change = m.level - reference.level;
+    check("levels", name, isNear(change, expected, STEP_TOLERANCE), String(change, 1) + " dB, expected " + String(expected, 1) + " dB");
+}
+
+void checkMute(const char *name, const Measurement &reference)
+{
+    Measurement m = measure(levelTest);
+    float change = reference.level - m.level;
+    check("levels", name, change > MUTE_MIN, "lowered by " + String(change, 1) + " dB");
+}
+
+void testLevels()
+{
+    const char *group = "levels";
+
+    if (!startBus(levelTest)) {
+        check(group, "I2S bus", false);
+        return;
+    }
+
+    TestCodec codec(levelTest.sampleRate, levelTest.bitDepth);
+    check(group, "configure", startCodec(codec, levelTest));
+
+    Measurement reference = measure(levelTest);
+    check(group, "reference tone", reference.level > LEVEL_MIN && reference.thdN < THD_N_MAX, describe(reference));
+
+    // DAC
+    codec.setLeftDACVolume(DAC_VOLUME - 6.0);
+    checkStep("DAC volume -6 dB", reference, -6.0);
+    codec.setLeftDACVolume(DAC_VOLUME - 18.5);
+    checkStep("DAC volume -18.5 dB", reference, -18.5);
+    codec.setLeftDACVolume(DAC_VOLUME + 3.0);
+    checkStep("DAC volume +3 dB", reference, 3.0);
+    codec.setLeftDACVolume(DAC_VOLUME);
+    codec.enableLeftDACMute();
+    checkMute("DAC mute", reference);
+    codec.disableLeftDACMute();
+    checkStep("DAC unmute", reference, 0.0);
+
+    // Line output
+    codec.setLeftLineOutputGain(-6);
+    checkStep("line output gain -6 dB", reference, -6.0);
+    codec.setLeftLineOutputGain(0);
+    codec.enableLeftLineOutputMute();
+    checkMute("line output mute", reference);
+    codec.disableLeftLineOutputMute();
+    codec.disableLeftDACtoLeftLineOutput();
+    checkMute("DAC to line output routing", reference);
+    codec.enableLeftDACtoLeftLineOutput();
+
+    // Input
+    codec.setLeftDACVolume(DAC_VOLUME - 12.0);
+    Measurement quiet = measure(levelTest);
+    codec.setLeftInputGain(6.0);
+    checkStep("input gain +6 dB", quiet, 6.0);
+    codec.setLeftInputGain(0.0);
+    codec.setLeftDACVolume(DAC_VOLUME);
+    codec.disconnectLeftInput();
+    checkMute("input disconnected", reference);
+    codec.connectLeftInput(TLV320AIC3204_INPUT_2, TLV320AIC3204_IMPEDANCE_40K, true);
+
+    // ADC
+    codec.setLeftADCVolume(-6.0);
+    checkStep("ADC volume -6 dB", reference, -6.0);
+    codec.setLeftADCVolume(-12.0);
+    checkStep("ADC volume -12 dB", reference, -12.0);
+    codec.setLeftADCVolume(0.0);
+    codec.enableLeftADCMute();
+    checkMute("ADC mute", reference);
+    codec.disableLeftADCMute();
+
+    // Changing the sample rate keeps the DAC and ADC running
+    check(group, "change sample rate", codec.setSampleRate(levelTest.sampleRate) && codec.isLeftDACEnabled() && codec.isLeftADCEnabled());
+    checkStep("tone after all changes", reference, 0.0);
+}
+
+void runTests()
+{
+    passed = 0;
+    failed = 0;
+
+    Serial.println("HIL-BEGIN");
+    testRegisters();
+    testClocking();
+    testLevels();
+    Serial.print("HIL-END passed=");
+    Serial.print(passed);
+    Serial.print(" failed=");
+    Serial.println(failed);
+}
+
+void setup()
+{
+    // Keep the relay in true bypass unless a tone is being measured
+    pinMode(BYPASS_PIN, OUTPUT);
+    digitalWrite(BYPASS_PIN, LOW);
+
+    Serial.begin(115200);
+    while (!Serial);
+
+    Wire.setSDA(I2C_SDA_PIN);
+    Wire.setSCL(I2C_SCL_PIN);
+    Wire.begin();
+
+    runTests();
+}
+
+void loop()
+{
+    // Run again when anything is received
+    if (!Serial.available()) return;
+    while (Serial.available()) Serial.read();
+    runTests();
+}
