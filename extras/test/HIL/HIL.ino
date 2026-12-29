@@ -281,12 +281,32 @@ void buildTables(uint32_t sampleRate)
     }
 }
 
+// System clocks (kHz) that divide down to both clocks with an error of 0.1% in the sample rate
+uint32_t systemClockFor(uint32_t sampleRate)
+{
+    return sampleRate % 11025 ? 147600 : 135600;
+}
+
+// Whether the main clock stays at exactly MCLK_MULTIPLIER times the sample rate once the I2S
+// library has rounded its dividers down
+bool clocksAligned(uint32_t systemClock, const ClockTest &test)
+{
+    uint32_t bitClockDivider = systemClock / (test.sampleRate * test.bitDepth * 2 * 4);
+    uint32_t mainClockDivider = systemClock / (test.sampleRate * MCLK_MULTIPLIER * 2);
+    return bitClockDivider * test.bitDepth * 2 * 4 == mainClockDivider * MCLK_MULTIPLIER * 2;
+}
+
 bool startBus(const ClockTest &test)
 {
     if (i2sRunning) i2s.end();
     i2sRunning = false;
 
-    i2s.setSysClk(test.sampleRate); // Adjust the system clock for an exact sample rate
+    // The I2S library rounds its clock dividers down, so the system clock has to be a multiple of
+    // the bit clock and of the main clock or the two drift apart. `I2S::setSysClk()` does not
+    // guarantee this for the main clock.
+    uint32_t systemClock = systemClockFor(test.sampleRate);
+    if (!clocksAligned(systemClock * 1000UL, test)) return false;
+    if (!set_sys_clock_khz(systemClock, false)) return false;
     i2s.setBCLK(I2S_BCLK_PIN); // NOTE: LRCLK = BCLK + 1
     i2s.setDOUT(I2S_DIN_PIN);
     i2s.setDIN(I2S_DOUT_PIN);
