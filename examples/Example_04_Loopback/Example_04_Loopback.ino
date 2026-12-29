@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: GPLv3
 
+// Sends the signal on input 1 through the ADC, the microcontroller and the DAC to the line output.
+
 // Hardware configuration intended for use with μChameleon (https://github.com/relic-se/uChameleon_Hardware)
 
 // I2C Configuration:
@@ -27,8 +29,8 @@
 #define I2C_SCL_PIN 21
 
 #define I2S_BCLK_PIN 6
-#define I2S_DIN_PIN  8
-#define I2S_DOUT_PIN 9
+#define I2S_DIN_PIN  8 // Data input of the codec (DAC)
+#define I2S_DOUT_PIN 9 // Data output of the codec (ADC)
 
 #define BYPASS_PIN 10
 
@@ -40,7 +42,7 @@ void setup()
 {
     Serial.begin(115200);
     while (!Serial);
-    
+
     Serial.println("Example 4 - Loopback");
 
     Wire.setSDA(I2C_SDA_PIN);
@@ -58,67 +60,44 @@ void setup()
 
     // Setup DAC Output
 
-    codec.setLeftDACVolume(0.0); // dB
-    codec.setRightDACVolume(0.0); // dB
-
-    codec.enableLeftDAC();
-    codec.enableRightDAC();
-
-    codec.disableLeftDACMute();
-    codec.disableRightDACMute();
+    codec.setDACVolume(0.0); // dB
+    codec.enableDAC();
+    codec.disableDACMute();
 
     // Line Output
-    
-    codec.enableLeftDACtoLeftLineOutput();
-    codec.enableRightDACtoRightLineOutput();
 
-    codec.enableLeftLineOutput();
-    codec.enableRightLineOutput();
-
-    codec.disableLeftLineOutputMute();
-    codec.disableRightLineOutputMute();
+    codec.enableDACtoLineOutput();
+    codec.enableLineOutput();
+    codec.disableLineOutputMute();
 
     // Headphone Output
 
-    // codec.enableLeftDACtoLeftHeadphoneOutput();
-    // codec.enableRightDACtoRightHeadphoneOutput();
-
-    // codec.enableLeftHeadphoneOutput();
-    // codec.enableRightHeadphoneOutput();
-
-    // codec.disableLeftHeadphoneOutputMute();
-    // codec.disableRightHeadphoneOutputMute();
+    // codec.enableDACtoHeadphoneOutput();
+    // codec.enableHeadphoneOutput();
+    // codec.disableHeadphoneOutputMute();
 
     // Connect IN1 to MICPGA
 
-    codec.connectLeftInput(INPUT_1, IMPEDANCE_20K);
-    codec.setLeftInputGain(6.0); // dB
-
-    codec.connectRightInput(INPUT_1, IMPEDANCE_20K);
-    codec.setRightInputGain(6.0); // dB
+    codec.connectInput(TLV320AIC3204_INPUT_1, TLV320AIC3204_IMPEDANCE_20K);
+    codec.setInputGain(6.0); // dB
 
     // Setup ADC Input
 
-    codec.setLeftADCVolume(0.0); // dB
-    codec.setRightADCVolume(0.0); // dB
-
-    codec.enableLeftADC();
-    codec.enableRightADC();
-
-    codec.disableLeftADCMute();
-    codec.disableRightADCMute();
+    codec.setADCVolume(0.0); // dB
+    codec.enableADC();
+    codec.disableADCMute();
 
     // Setup I2S Bus
 
     i2s.setBCLK(I2S_BCLK_PIN); // NOTE: LRCLK = BCLK + 1
-    i2s.setDIN(I2S_DIN_PIN);
-    i2s.setDOUT(I2S_DOUT_PIN);
-    i2s.setBitsPerSample(16);
-    i2s.setFrequency(44100);
+    i2s.setDOUT(I2S_DIN_PIN); // The data output of the bus is the data input of the codec
+    i2s.setDIN(I2S_DOUT_PIN);
+    i2s.setBitsPerSample(codec.getBitDepth());
+    i2s.setFrequency(codec.getSampleRate());
     i2s.begin();
 
     // Disable True Bypass Relay
-    
+
     pinMode(BYPASS_PIN, OUTPUT);
     digitalWrite(BYPASS_PIN, HIGH);
 }

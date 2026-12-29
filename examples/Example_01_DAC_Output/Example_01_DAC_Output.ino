@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: GPLv3
 
+// Plays a square wave out of the line output.
+
 // Hardware configuration intended for use with μChameleon (https://github.com/relic-se/uChameleon_Hardware)
 
 // I2C Configuration:
@@ -31,12 +33,12 @@
 #define BYPASS_PIN 10
 
 const int frequency = 440; // Hz
-const int amplitude = (int)(((2 << (16 - 1)) - 1) * 0.75);
+const int amplitude = (int)(((1 << 15) - 1) * 0.75);
 const int sampleRate = 44100; // Hz
 
-const int halfPeriod = sampleRate / frequency; // half wavelength of square wave
+const int halfPeriod = sampleRate / frequency / 2; // half wavelength of square wave
 
-TLV320AIC3204 codec(sampleRate); // defaults to 16 bit, 44.1 kHz
+TLV320AIC3204 codec(sampleRate); // defaults to 16 bit
 
 I2S i2s(OUTPUT);
 
@@ -65,47 +67,32 @@ void setup()
 
     // Setup DAC Output
 
-    codec.setLeftDACVolume(0.0); // dB
-    codec.setRightDACVolume(0.0); // dB
-
-    codec.enableLeftDAC();
-    codec.enableRightDAC();
-
-    codec.disableLeftDACMute();
-    codec.disableRightDACMute();
+    codec.setDACVolume(0.0); // dB
+    codec.enableDAC();
+    codec.disableDACMute();
 
     // Line Output
-    
-    codec.enableLeftDACtoLeftLineOutput();
-    codec.enableRightDACtoRightLineOutput();
 
-    codec.enableLeftLineOutput();
-    codec.enableRightLineOutput();
-
-    codec.disableLeftLineOutputMute();
-    codec.disableRightLineOutputMute();
+    codec.enableDACtoLineOutput();
+    codec.enableLineOutput();
+    codec.disableLineOutputMute();
 
     // Headphone Output
 
-    // codec.enableLeftDACtoLeftHeadphoneOutput();
-    // codec.enableRightDACtoRightHeadphoneOutput();
-
-    // codec.enableLeftHeadphoneOutput();
-    // codec.enableRightHeadphoneOutput();
-
-    // codec.disableLeftHeadphoneOutputMute();
-    // codec.disableRightHeadphoneOutputMute();
+    // codec.enableDACtoHeadphoneOutput();
+    // codec.enableHeadphoneOutput();
+    // codec.disableHeadphoneOutputMute();
 
     // Setup I2S Bus
 
     i2s.setBCLK(I2S_BCLK_PIN); // NOTE: LRCLK = BCLK + 1
     i2s.setDATA(I2S_DIN_PIN);
-    i2s.setBitsPerSample(16);
-    i2s.setFrequency(44100);
+    i2s.setBitsPerSample(codec.getBitDepth());
+    i2s.setFrequency(codec.getSampleRate());
     i2s.begin();
 
     // Disable True Bypass Relay
-    
+
     pinMode(BYPASS_PIN, OUTPUT);
     digitalWrite(BYPASS_PIN, HIGH);
 }
