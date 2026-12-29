@@ -536,10 +536,101 @@ static void testInputs()
     CHECK_REG(1, 0x3A, 0xFC);
 }
 
+// The number of bit clocks per sample generated in master mode, from the registers
+static uint32_t masterBitClockRatio()
+{
+    uint8_t divider = Wire.registers[0][0x1E];
+    if (!(divider & 0x80)) return 0;  // BCLK divider powered down
+    uint32_t n = divider & 0x7F ? divider & 0x7F : 128;
+    uint32_t mdac = Wire.registers[0][0x0C] & 0x7F ? Wire.registers[0][0x0C] & 0x7F : 128;
+    uint32_t dosr = ((Wire.registers[0][0x0D] & 0x03) << 8) | Wire.registers[0][0x0E];
+    if (!dosr) dosr = 1024;
+
+    uint32_t clkin;
+    switch (Wire.registers[0][0x1D] & 0x03) {
+        case 0b00: clkin = mdac * dosr; break;  // DAC_CLK
+        case 0b01: clkin = dosr; break;         // DAC_MOD_CLK
+        default: return 0;
+    }
+    return clkin % n ? 0 : clkin / n;
+}
+
+static void testMasterMode()
+{
+    printf("master mode\n");
+
+    Wire = TwoWire();
+    TLV320AIC3204 codec(48000, 16);
+
+    // The codec can not generate the bit clock it is clocked from
+    CHECK(!codec.enableMasterMode());
+    CHECK(!codec.isMasterModeEnabled());
+
+    CHECK(codec.setClockMCLK());
+    CHECK(codec.enableMasterMode());
+    CHECK(codec.isMasterModeEnabled());
+    CHECK(Wire.writes == 0);  // Nothing is written before begin
+    CHECK(codec.begin());
+
+    CHECK((Wire.registers[0][0x1B] & 0x0C) == 0x0C);  // BCLK and WCLK are outputs
+    CHECK(masterBitClockRatio() == 32);
+
+    // The bit clock follows the bit depth
+    CHECK(codec.setBitDepth(32));
+    CHECK((Wire.registers[0][0x1B] & 0x3C) == 0x3C);
+    CHECK(masterBitClockRatio() == 64);
+    if (codec.setBitDepth(24)) {
+        CHECK(masterBitClockRatio() == 48);
+    } else {
+        CHECK(codec.getBitDepth() == 32);
+        CHECK(masterBitClockRatio() == 64);
+    }
+    CHECK(codec.setBitDepth(16));
+    CHECK(codec.setSampleRate(44100));
+    CHECK(masterBitClockRatio() == 32);
+
+    // The clock source can not be changed to the bit clock while it is generated
+    CHECK(!codec.setClockBCLK());
+    CHECK(codec.getClockSource() == TLV320AIC3204_CLOCK_MCLK);
+    CHECK(codec.isMasterModeEnabled());
+    CHECK((Wire.registers[0][0x1B] & 0x0C) == 0x0C);
+
+    // The other settings of the registers are kept
+    CHECK(codec.enableADCLoopback());
+    CHECK(codec.setSampleRate(48000));
+    CHECK(codec.isADCLoopbackEnabled());
+    CHECK(codec.getAudioInterface() == TLV320AIC3204_AUDIO_INTERFACE_I2S);
+    CHECK(masterBitClockRatio() == 32);
+
+    CHECK(codec.disableMasterMode());
+    CHECK(!codec.isMasterModeEnabled());
+    CHECK((Wire.registers[0][0x1B] & 0x0C) == 0x00);  // BCLK and WCLK are inputs
+    CHECK_REG(0, 0x1E, 0x01);                         // BCLK divider powered down
+    CHECK(codec.isADCLoopbackEnabled());
+    CHECK(codec.setClockBCLK());
+
+    // Without the PLL, and across a reset
+    Wire = TwoWire();
+    TLV320AIC3204 direct(48000, 16);
+    CHECK(direct.setClockMCLKDirect(256));
+    CHECK(direct.begin());
+    CHECK((Wire.registers[0][0x1B] & 0x0C) == 0x00);
+    CHECK(direct.enableMasterMode());
+    CHECK((Wire.registers[0][0x1B] & 0x0C) == 0x0C);
+    CHECK(masterBitClockRatio() == 32);
+    CHECK(direct.reset());
+    CHECK((Wire.registers[0][0x1B] & 0x0C) == 0x00);
+    CHECK(direct.begin());
+    CHECK(direct.isMasterModeEnabled());
+    CHECK((Wire.registers[0][0x1B] & 0x0C) == 0x0C);
+    CHECK(masterBitClockRatio() == 32);
+}
+
 int main()
 {
     testBegin();
     testClocking();
+    testMasterMode();
     testVolumes();
     testRouting();
     testInputs();

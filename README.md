@@ -46,7 +46,7 @@ Every setting has a call for both channels (`setDACVolume`), calls for the left 
 
 ### Clocking
 
-The codec is a slave on the I2S bus and generates its internal clocks from one of three sources. Select the source before calling `begin`, or change it at any time afterwards.
+By default the codec is a slave on the I2S bus and generates its internal clocks from one of three sources. Select the source before calling `begin`, or change it at any time afterwards.
 
 | Call | Clock source | Sample rates |
 | --- | --- | --- |
@@ -57,6 +57,20 @@ The codec is a slave on the I2S bus and generates its internal clocks from one o
 The bit clock is assumed to run at 2 x bit depth clocks per frame. If the microcontroller uses a different frame length (for example 32-bit slots for 16-bit samples), pass the number of bit clocks per frame: `codec.setClockBCLK(64)`.
 
 A main clock must be generated from the same source as the I2S bus, otherwise samples are dropped or repeated.
+
+#### Master mode
+
+The codec can generate the bit clock and word clock of the I2S bus itself, with the microcontroller as the slave:
+
+```cpp
+codec.setClockMCLK(12000000); // or setClockMCLKDirect()
+codec.enableMasterMode();
+codec.begin();
+```
+
+The sample rate then only depends on the main clock, which no longer needs to be related to it. With a 12 MHz main clock the PLL produces exactly 44.1 kHz and 48 kHz, which a microcontroller often can not divide down from its own clock. The bit clock runs at 2 x bit depth clocks per frame.
+
+The I2S bus of the microcontroller must be configured as a slave, with its bit clock and word clock pins as inputs, before master mode is enabled. `setClockBCLK()` is not available in master mode.
 
 ## Testing
 

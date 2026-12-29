@@ -10,9 +10,11 @@
 // 2. Upload this sketch and open the serial monitor. The test starts once the monitor is open and
 //    runs again when anything is sent to the device.
 //
-// The checks are in three groups:
+// The checks are in four groups:
 // - Registers: every setting is written to the codec and read back.
 // - Clocking: the codec powers up and passes a clean tone with each clock source and sample rate.
+// - Master: the codec generates the clocks of the I2S bus from a 12 MHz main clock, passes a clean
+//   tone and runs at the sample rate requested.
 // - Levels: a tone is played through the DAC and recorded through the ADC while each volume
 //   control in the path is changed, and the change of the recorded level is measured.
 //
@@ -35,6 +37,8 @@
 
 #include <I2S.h>
 #include <Wire.h>
+#include <hardware/pio.h>
+#include <hardware/pwm.h>
 
 #include <TLV320AIC3204.h>
 
@@ -50,6 +54,10 @@
 #define BYPASS_PIN 10
 
 #define MCLK_MULTIPLIER 256
+
+#define MASTER_MCLK         12000000UL  // Hz, main clock given to the codec in master mode
+#define MASTER_SYSTEM_CLOCK 144000000UL // Hz, a multiple of the main clock
+#define RATE_TOLERANCE      0.002       // of the sample rate
 
 // Signal
 #define TONE_FREQUENCY 1000 // Hz, rounded to a whole number of cycles in the table
@@ -87,6 +95,7 @@ struct ClockTest {
     tlv320aic3204_clock_source_t source;
     uint32_t sampleRate;
     uint8_t bitDepth;
+    bool master; // Whether the codec generates the bit clock and word clock
 };
 
 const ClockTest clockTests[] = {
@@ -103,6 +112,12 @@ const ClockTest clockTests[] = {
     { "MCLK PLL 8000", TLV320AIC3204_CLOCK_MCLK, 8000, 16 }
 };
 
+// Configurations in which the codec generates the clocks of the bus from a 12 MHz main clock
+const ClockTest masterTests[] = {
+    { "master 16-bit 48000", TLV320AIC3204_CLOCK_MCLK, 48000, 16, true },
+    { "master 16-bit 44100", TLV320AIC3204_CLOCK_MCLK, 44100, 16, true }
+};
+
 // The configuration used to test the volume controls
 const ClockTest levelTest = { "BCLK 16-bit 48000", TLV320AIC3204_CLOCK_BCLK, 48000, 16 };
 
@@ -113,6 +128,14 @@ struct Measurement {
 
 I2S i2s(INPUT_PULLUP); // INPUT_PULLUP = Bidirectional
 bool i2sRunning = false;
+
+// State machine which follows the clocks of the codec in master mode
+PIO masterPio;
+uint masterSm, masterOffset;
+uint16_t masterInstructions[18];
+pio_program_t masterProgram;
+bool masterRunning = false;
+float masterSampleRate = 0; // Hz, measured during the last recording
 
 int16_t sineTable[TABLE_SIZE];
 int16_t cosineTable[TABLE_SIZE];
@@ -322,6 +345,109 @@ bool startBus(const ClockTest &test)
     return true;
 }
 
+// Gives the bus to the codec: the bit clock and word clock become inputs and a fixed main clock is
+// generated which is unrelated to the sample rate
+bool startMasterBus(const ClockTest &test)
+{
+    if (i2sRunning) i2s.end();
+    i2sRunning = false;
+
+    // The codec is about to drive these pins
+    gpio_init(I2S_BCLK_PIN);
+    gpio_init(I2S_BCLK_PIN + 1);
+    gpio_init(I2S_DOUT_PIN);
+
+    // Divide the system clock down to the main clock with PWM
+    if (MASTER_SYSTEM_CLOCK % MASTER_MCLK) return false;
+    if (!set_sys_clock_hz(MASTER_SYSTEM_CLOCK, false)) return false;
+    uint32_t period = MASTER_SYSTEM_CLOCK / MASTER_MCLK;
+    uint slice = pwm_gpio_to_slice_num(I2S_MCLK_PIN);
+    pwm_config config = pwm_get_default_config();
+    pwm_config_set_wrap(&config, period - 1);
+    pwm_init(slice, &config, false);
+    pwm_set_gpio_level(I2S_MCLK_PIN, period / 2);
+    gpio_set_function(I2S_MCLK_PIN, GPIO_FUNC_PWM);
+    pwm_set_enabled(slice, true);
+
+    buildTables(test.sampleRate);
+    delay(50);
+    return true;
+}
+
+// Starts exchanging 16-bit stereo samples on the clocks of the codec. The I2S library has no
+// bidirectional slave mode, so this is done by a state machine of its own: it waits for the start
+// of a frame, then writes a bit after each falling edge of the bit clock and reads one after each
+// rising edge. It never waits for the sketch, which would make it lose its place in the frame:
+// silence is played when there is nothing to play and recordings are dropped when not collected.
+bool startMasterStream()
+{
+    const uint bclk = I2S_BCLK_PIN, lrclk = I2S_BCLK_PIN + 1;
+    uint16_t *program = masterInstructions;
+    program[0] = pio_encode_wait_gpio(true, lrclk);
+    program[1] = pio_encode_wait_gpio(false, lrclk);  // Start of the left channel
+    program[2] = pio_encode_wait_gpio(false, bclk);
+    program[3] = pio_encode_wait_gpio(true, bclk);    // The data starts one bit clock later
+    program[4] = pio_encode_set(pio_x, 0);            // Silence
+    program[5] = pio_encode_pull(false, false);       // Next frame, or silence
+    program[6] = pio_encode_set(pio_y, 30);
+    program[7] = pio_encode_wait_gpio(false, bclk);
+    program[8] = pio_encode_out(pio_pins, 1);
+    program[9] = pio_encode_wait_gpio(true, bclk);
+    program[10] = pio_encode_in(pio_pins, 1);
+    program[11] = pio_encode_jmp_y_dec(7);
+    program[12] = pio_encode_wait_gpio(false, lrclk); // The last bit is sent as the next frame starts
+    program[13] = pio_encode_wait_gpio(false, bclk);
+    program[14] = pio_encode_out(pio_pins, 1);
+    program[15] = pio_encode_wait_gpio(true, bclk);
+    program[16] = pio_encode_in(pio_pins, 1);
+    program[17] = pio_encode_push(false, false);
+
+    masterProgram = pio_program_t();
+    masterProgram.instructions = masterInstructions;
+    masterProgram.length = 18;
+    masterProgram.origin = -1;
+    if (!pio_claim_free_sm_and_add_program(&masterProgram, &masterPio, &masterSm, &masterOffset)) return false;
+
+    pio_sm_config config = pio_get_default_sm_config();
+    sm_config_set_wrap(&config, masterOffset + 5, masterOffset + 17);
+    sm_config_set_out_pins(&config, I2S_DIN_PIN, 1);
+    sm_config_set_in_pins(&config, I2S_DOUT_PIN);
+    sm_config_set_out_shift(&config, false, false, 32); // Most significant bit first
+    sm_config_set_in_shift(&config, false, false, 32);
+    pio_gpio_init(masterPio, I2S_DIN_PIN);
+    pio_sm_set_consecutive_pindirs(masterPio, masterSm, I2S_DIN_PIN, 1, true);
+    pio_sm_init(masterPio, masterSm, masterOffset, &config);
+
+    pio_sm_set_enabled(masterPio, masterSm, true);
+    masterRunning = true;
+    return true;
+}
+
+void stopMasterStream()
+{
+    if (masterRunning) {
+        pio_sm_set_enabled(masterPio, masterSm, false);
+        pio_remove_program_and_unclaim_sm(&masterProgram, masterPio, masterSm, masterOffset);
+    }
+    masterRunning = false;
+
+    pwm_set_enabled(pwm_gpio_to_slice_num(I2S_MCLK_PIN), false);
+    gpio_init(I2S_MCLK_PIN);
+    gpio_init(I2S_DIN_PIN);
+}
+
+// Writes a sample to both channels and reads the left channel, false if the codec sends no clocks
+bool masterExchange(int16_t output, int32_t &input)
+{
+    uint32_t start = millis();
+    while (pio_sm_is_rx_fifo_empty(masterPio, masterSm)) {
+        if (millis() - start > 100) return false;
+    }
+    input = (int16_t)(pio_sm_get(masterPio, masterSm) >> 16);
+    pio_sm_put(masterPio, masterSm, ((uint32_t)(uint16_t)output << 16) | (uint16_t)output);
+    return true;
+}
+
 // Configures the codec with the signal path of the pedal in mono: balanced input 2 to the left ADC
 // and the left DAC to the left line output.
 bool startCodec(TestCodec &codec, const ClockTest &test)
@@ -332,7 +458,12 @@ bool startCodec(TestCodec &codec, const ClockTest &test)
             result &= codec.setClockBCLK();
             break;
         case TLV320AIC3204_CLOCK_MCLK:
-            result &= codec.setClockMCLK(test.sampleRate * MCLK_MULTIPLIER);
+            if (test.master) {
+                result &= codec.setClockMCLK(MASTER_MCLK);
+                result &= codec.enableMasterMode();
+            } else {
+                result &= codec.setClockMCLK(test.sampleRate * MCLK_MULTIPLIER);
+            }
             break;
         case TLV320AIC3204_CLOCK_MCLK_DIRECT:
             result &= codec.setClockMCLKDirect(MCLK_MULTIPLIER);
@@ -368,6 +499,7 @@ Measurement measure(const ClockTest &test)
     int32_t gain = (int32_t)(TONE_AMPLITUDE * 32767);
 
     int64_t sum = 0, sumSquares = 0, sumSine = 0, sumCosine = 0;
+    uint32_t started = 0;
 
     digitalWrite(BYPASS_PIN, HIGH); // Disable true bypass
     for (uint32_t i = 0; i < settle + count; i++) {
@@ -375,7 +507,15 @@ Measurement measure(const ClockTest &test)
         int16_t output = (int16_t)((sineTable[index] * gain) >> 15);
         int32_t input;
 
-        if (test.bitDepth == 16) {
+        if (i == settle) started = micros();
+        if (test.master) {
+            if (!masterRunning || !masterExchange(output, input)) {
+                // No clocks from the codec
+                digitalWrite(BYPASS_PIN, LOW);
+                masterSampleRate = 0;
+                return { -120.0f, 0.0f };
+            }
+        } else if (test.bitDepth == 16) {
             int16_t left, right;
             i2s.write16(output, output);
             i2s.read16(&left, &right);
@@ -393,6 +533,7 @@ Measurement measure(const ClockTest &test)
         sumSine += (int64_t)input * sineTable[index];
         sumCosine += (int64_t)input * cosineTable[index];
     }
+    masterSampleRate = count * 1e6f / (micros() - started);
     digitalWrite(BYPASS_PIN, LOW);
 
     // The table holds a whole number of cycles, so the tone falls on a single frequency
@@ -438,6 +579,38 @@ void testClocking()
         // A codec which is not synchronized with the bus drops or repeats samples
         Measurement m = measure(test);
         check(group, (name + ": tone").c_str(), m.level > LEVEL_MIN && m.thdN < THD_N_MAX, describe(m));
+    }
+}
+
+void testMasterMode()
+{
+    const char *group = "master";
+
+    for (const ClockTest &test : masterTests) {
+        String name = String(test.name);
+        if (!startMasterBus(test)) {
+            check(group, (name + ": main clock").c_str(), false);
+            continue;
+        }
+
+        TestCodec codec(test.sampleRate, test.bitDepth);
+        check(group, (name + ": configure").c_str(), startCodec(codec, test));
+        check(group, (name + ": stream").c_str(), startMasterStream());
+
+        int dacFlags = codec.readRegister(0, REG_DAC_FLAGS);
+        int adcFlags = codec.readRegister(0, REG_ADC_FLAGS);
+        check(group, (name + ": DAC powered").c_str(), dacFlags >= 0 && (dacFlags & 0x80), String(dacFlags, HEX));
+        check(group, (name + ": ADC powered").c_str(), adcFlags >= 0 && (adcFlags & 0x40), String(adcFlags, HEX));
+
+        Measurement m = measure(test);
+        check(group, (name + ": tone").c_str(), m.level > LEVEL_MIN && m.thdN < THD_N_MAX, describe(m));
+
+        // The word clock of the codec sets the pace of the recording
+        check(group, (name + ": sample rate").c_str(), isNear(masterSampleRate, test.sampleRate, test.sampleRate * RATE_TOLERANCE), String(masterSampleRate, 1) + " Hz");
+
+        // Take the clocks back from the codec before anything else drives them
+        stopMasterStream();
+        check(group, (name + ": release clocks").c_str(), codec.reset() && !codec.isLeftDACEnabled());
     }
 }
 
@@ -528,6 +701,7 @@ void runTests()
     Serial.println("HIL-BEGIN");
     testRegisters();
     testClocking();
+    testMasterMode();
     testLevels();
     Serial.print("HIL-END passed=");
     Serial.print(passed);
