@@ -58,6 +58,18 @@ The bit clock is assumed to run at 2 x bit depth clocks per frame. If the microc
 
 A main clock must be generated from the same source as the I2S bus, otherwise samples are dropped or repeated.
 
+## Testing
+
+The tests in **/extras/test** run on a computer against a simulated device:
+
+```
+cd extras/test
+g++ -std=c++11 -Wall -Wextra -Imock -I../../src test.cpp ../../src/TLV320AIC3204.cpp -o test
+./test
+```
+
+The sketch in **/extras/test/HIL** tests the library on real hardware, a [μChameleon](https://github.com/relic-se/uChameleon_Hardware) with its output jack patched to its input jack. Upload it and open the serial monitor: every setting is read back from the codec, a tone is played and recorded with each clock source, and the change in level of each volume control is measured. The run ends with a line starting with `HIL-END` which reports the number of failed checks.
+
 ## Repository Contents
 
 - **/examples** - Example sketches for the library (.ino). Run these from the Arduino IDE. 
