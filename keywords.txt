@@ -24,6 +24,9 @@ setClockBCLK	KEYWORD2
 setClockMCLK	KEYWORD2
 setClockMCLKDirect	KEYWORD2
 getClockSource	KEYWORD2
+enableMasterMode	KEYWORD2
+disableMasterMode	KEYWORD2
+isMasterModeEnabled	KEYWORD2
 setSampleRate	KEYWORD2
 getSampleRate	KEYWORD2
 setBitDepth	KEYWORD2

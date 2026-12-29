@@ -61,16 +61,17 @@ void setup()
 
     // Setup I2S Bus
 
-    // The I2S library rounds its clock dividers down, so the main clock only stays at exactly
-    // 256 times the sample rate if the system clock is a multiple of both the main clock and the
-    // bit clock. 147.6 MHz is within 0.1% of that for 48 kHz, `i2s.setSysClk()` does not ensure it.
-    set_sys_clock_khz(147600, false);
-
     // The main clock needs to be running before the codec is configured
     i2s.setBCLK(I2S_BCLK_PIN); // NOTE: LRCLK = BCLK + 1
     i2s.setDATA(I2S_DIN_PIN);
     i2s.setMCLK(I2S_MCLK_PIN);
     i2s.setMCLKmult(MCLK_MULTIPLIER);
+
+    // Pick a system clock which divides down to the main clock, after the main clock has been set
+    // up. This needs a version of the arduino-pico core which keeps the main clock at an exact
+    // multiple of the sample rate (https://github.com/earlephilhower/arduino-pico/pull/3720),
+    // without it the codec drops or repeats samples.
+    i2s.setSysClk(codec.getSampleRate());
     i2s.setBitsPerSample(codec.getBitDepth());
     i2s.setFrequency(codec.getSampleRate());
     i2s.begin();

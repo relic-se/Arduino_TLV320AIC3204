@@ -22,6 +22,7 @@
 #define REG_ADC_OSR 0x14
 #define REG_AUDIO_INTERFACE_1 0x1B
 #define REG_AUDIO_INTERFACE_3 0x1D
+#define REG_BCLK_DIVIDER      0x1E
 #define REG_DAC_PROCESSING_BLOCK 0x3C
 #define REG_ADC_PROCESSING_BLOCK 0x3D
 #define REG_DAC_CHANNEL_1 0x3F
@@ -68,6 +69,9 @@
 
 #define CODEC_CLKIN_MCLK 0b00
 #define CODEC_CLKIN_PLL 0b11
+
+#define BDIV_CLKIN_DAC_CLK     0b00
+#define BDIV_CLKIN_DAC_MOD_CLK 0b01
 
 #define REF_POWERUP_40MS 0b001
 #define INPUT_POWERUP_6_4MS 0b110010
@@ -243,7 +247,7 @@ bool TLV320AIC3204::begin(int16_t resetPin, TwoWire &wirePort)
     // I2S Configuration
     result &= setAudioInterface(TLV320AIC3204_AUDIO_INTERFACE_I2S);
     _begun = true;
-    result &= _configure(_clockSource, _clockParam, _sampleRate, _bitDepth);
+    result &= _configure(_clockSource, _clockParam, _sampleRate, _bitDepth, _master);
 
     return result;
 }
@@ -510,10 +514,42 @@ bool TLV320AIC3204::_computeClockConfig(tlv320aic3204_clock_source_t source, uin
     return false;
 }
 
-bool TLV320AIC3204::_configure(tlv320aic3204_clock_source_t source, uint32_t param, uint32_t sampleRate, uint8_t bitDepth)
+// Finds the divider which generates a bit clock of `ratio` times the sample rate in master mode:
+// BCLK = BDIV_CLKIN / N, with BDIV_CLKIN either DAC_MOD_CLK (DOSR * DAC_FS) or DAC_CLK
+// (MDAC * DOSR * DAC_FS)
+bool TLV320AIC3204::_solveBitClock(uint32_t ratio, ClockConfig &config)
+{
+    if (!ratio) return false;
+    uint32_t modClk = config.dosr;
+    uint32_t dacClk = (uint32_t)config.mdac * config.dosr;
+
+    if (modClk % ratio == 0 && modClk / ratio <= 128) {
+        config.bdivMod = true;
+        config.bdiv = modClk / ratio;
+    } else if (dacClk % ratio == 0 && dacClk / ratio <= 128) {
+        config.bdivMod = false;
+        config.bdiv = dacClk / ratio;
+    } else {
+        return false;
+    }
+
+    config.master = true;
+    return true;
+}
+
+bool TLV320AIC3204::_configure(tlv320aic3204_clock_source_t source, uint32_t param, uint32_t sampleRate, uint8_t bitDepth, bool master)
 {
     ClockConfig config;
     if (!_computeClockConfig(source, param, sampleRate, bitDepth, config)) return false;
+
+    if (master) {
+        // The codec can not generate the clock it is clocked from
+        if (source == TLV320AIC3204_CLOCK_BCLK) return false;
+
+        // A frame holds a sample for each channel
+        uint32_t ratio = _bclkRatio(_masterRatio, bitDepth);
+        if (ratio < (uint32_t)bitDepth * 2 || !_solveBitClock(ratio, config)) return false;
+    }
 
     bool clockChanged = !_clockConfigApplied
         || source != _clockSource
@@ -527,11 +563,15 @@ bool TLV320AIC3204::_configure(tlv320aic3204_clock_source_t source, uint32_t par
         || config.dosr != _clockConfig.dosr
         || config.nadc != _clockConfig.nadc
         || config.madc != _clockConfig.madc
-        || config.aosr != _clockConfig.aosr;
+        || config.aosr != _clockConfig.aosr
+        || config.master != _clockConfig.master
+        || config.bdivMod != _clockConfig.bdivMod
+        || config.bdiv != _clockConfig.bdiv;
     bool bitDepthChanged = !_clockConfigApplied || bitDepth != _bitDepth;
 
     _clockSource = source;
     _clockParam = param;
+    _master = master;
     _sampleRate = sampleRate;
     _bitDepth = bitDepth;
 
@@ -591,6 +631,17 @@ bool TLV320AIC3204::_applyClockConfig(const ClockConfig &config)
     result &= _writeRegister(0, REG_MADC, 0x80 | (config.madc & 0x7F));
     result &= _writeRegister(0, REG_ADC_OSR, config.aosr & 0xFF);
 
+    if (config.master) {
+        // Divide the bit clock down from the DAC clocks before driving BCLK and WCLK
+        result &= _writeRegisterBits(0, REG_AUDIO_INTERFACE_3, 1, 0, config.bdivMod ? BDIV_CLKIN_DAC_MOD_CLK : BDIV_CLKIN_DAC_CLK);
+        result &= _writeRegister(0, REG_BCLK_DIVIDER, 0x80 | (config.bdiv & 0x7F));
+        result &= _writeRegisterBits(0, REG_AUDIO_INTERFACE_1, 3, 2, 0b11);
+    } else {
+        // Receive BCLK and WCLK and power down the bit clock divider
+        result &= _writeRegisterBits(0, REG_AUDIO_INTERFACE_1, 3, 2, 0b00);
+        result &= _writeRegister(0, REG_BCLK_DIVIDER, 0x01);
+    }
+
     // Restore the power state of the DAC and ADC
     if (dacChannel & 0xC0) result &= _writeRegister(0, REG_DAC_CHANNEL_1, dacChannel);
     if (adcChannel & 0xC0) result &= _writeRegister(0, REG_ADC_CHANNEL_1, adcChannel);
@@ -604,31 +655,48 @@ bool TLV320AIC3204::_applyClockConfig(const ClockConfig &config)
 
 bool TLV320AIC3204::setClockBCLK(uint16_t bclkRatio)
 {
-    return _configure(TLV320AIC3204_CLOCK_BCLK, bclkRatio, _sampleRate, _bitDepth);
+    return _configure(TLV320AIC3204_CLOCK_BCLK, bclkRatio, _sampleRate, _bitDepth, _master);
 }
 
 bool TLV320AIC3204::setClockMCLK(uint32_t frequency)
 {
-    return _configure(TLV320AIC3204_CLOCK_MCLK, frequency, _sampleRate, _bitDepth);
+    return _configure(TLV320AIC3204_CLOCK_MCLK, frequency, _sampleRate, _bitDepth, _master);
 }
 
 bool TLV320AIC3204::setClockMCLKDirect(uint16_t multiplier)
 {
-    return _configure(TLV320AIC3204_CLOCK_MCLK_DIRECT, multiplier, _sampleRate, _bitDepth);
+    return _configure(TLV320AIC3204_CLOCK_MCLK_DIRECT, multiplier, _sampleRate, _bitDepth, _master);
 }
 
 tlv320aic3204_clock_source_t TLV320AIC3204::getClockSource() { return _clockSource; }
 
+bool TLV320AIC3204::enableMasterMode(uint16_t bclkRatio)
+{
+    uint16_t previous = _masterRatio;
+    _masterRatio = bclkRatio;
+    if (_configure(_clockSource, _clockParam, _sampleRate, _bitDepth, true)) return true;
+
+    _masterRatio = previous;
+    return false;
+}
+
+bool TLV320AIC3204::disableMasterMode()
+{
+    return _configure(_clockSource, _clockParam, _sampleRate, _bitDepth, false);
+}
+
+bool TLV320AIC3204::isMasterModeEnabled() { return _master; }
+
 bool TLV320AIC3204::setSampleRate(uint32_t value)
 {
-    return _configure(_clockSource, _clockParam, value, _bitDepth);
+    return _configure(_clockSource, _clockParam, value, _bitDepth, _master);
 }
 
 uint32_t TLV320AIC3204::getSampleRate() { return _sampleRate; }
 
 bool TLV320AIC3204::setBitDepth(uint8_t value)
 {
-    return _configure(_clockSource, _clockParam, _sampleRate, value);
+    return _configure(_clockSource, _clockParam, _sampleRate, value, _master);
 }
 
 uint8_t TLV320AIC3204::getBitDepth() { return _bitDepth; }
