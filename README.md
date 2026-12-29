@@ -68,7 +68,9 @@ codec.enableMasterMode();
 codec.begin();
 ```
 
-The sample rate then only depends on the main clock, which no longer needs to be related to it. With a 12 MHz main clock the PLL produces exactly 44.1 kHz and 48 kHz, which a microcontroller often can not divide down from its own clock. The bit clock runs at 2 x bit depth clocks per frame.
+The sample rate then only depends on the main clock, which no longer needs to be related to it. With a 12 MHz or 15 MHz main clock the PLL produces exactly 44.1 kHz and 48 kHz, which a microcontroller often can not divide down from its own clock.
+
+The bit clock runs at 2 x bit depth clocks per frame unless another number is passed to `enableMasterMode`. Not every number can be divided down from the clocks of the codec, in which case the call returns false. 64 clocks per frame is always possible and suits samples of any bit depth in 32-bit slots, for example `codec.enableMasterMode(64)` with 24-bit samples.
 
 The I2S bus of the microcontroller must be configured as a slave, with its bit clock and word clock pins as inputs, before master mode is enabled. `setClockBCLK()` is not available in master mode.
 

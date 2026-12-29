@@ -579,13 +579,25 @@ static void testMasterMode()
     CHECK(codec.setBitDepth(32));
     CHECK((Wire.registers[0][0x1B] & 0x3C) == 0x3C);
     CHECK(masterBitClockRatio() == 64);
-    if (codec.setBitDepth(24)) {
-        CHECK(masterBitClockRatio() == 48);
-    } else {
-        CHECK(codec.getBitDepth() == 32);
-        CHECK(masterBitClockRatio() == 64);
-    }
+
+    // 48 bit clocks per frame can not be divided down from this configuration, 64 always can
+    CHECK(!codec.setBitDepth(24));
+    CHECK(codec.getBitDepth() == 32);
+    CHECK(masterBitClockRatio() == 64);
+    CHECK(codec.enableMasterMode(64));
+    CHECK(codec.setBitDepth(24));
+    CHECK((Wire.registers[0][0x1B] & 0x3C) == 0x2C);
+    CHECK(masterBitClockRatio() == 64);
+    CHECK(codec.setBitDepth(16));  // 16-bit samples in 32-bit slots
+    CHECK(masterBitClockRatio() == 64);
+
+    // A frame has to hold both samples
+    CHECK(codec.setBitDepth(24));
+    CHECK(!codec.enableMasterMode(32));
+    CHECK(masterBitClockRatio() == 64);
     CHECK(codec.setBitDepth(16));
+    CHECK(codec.enableMasterMode());
+    CHECK(masterBitClockRatio() == 32);
     CHECK(codec.setSampleRate(44100));
     CHECK(masterBitClockRatio() == 32);
 

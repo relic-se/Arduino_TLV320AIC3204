@@ -514,12 +514,12 @@ bool TLV320AIC3204::_computeClockConfig(tlv320aic3204_clock_source_t source, uin
     return false;
 }
 
-// Finds the divider which generates a bit clock of twice the bit depth times the sample rate in
-// master mode: BCLK = BDIV_CLKIN / N, with BDIV_CLKIN either DAC_MOD_CLK (DOSR * DAC_FS) or
-// DAC_CLK (MDAC * DOSR * DAC_FS)
-bool TLV320AIC3204::_solveBitClock(uint8_t bitDepth, ClockConfig &config)
+// Finds the divider which generates a bit clock of `ratio` times the sample rate in master mode:
+// BCLK = BDIV_CLKIN / N, with BDIV_CLKIN either DAC_MOD_CLK (DOSR * DAC_FS) or DAC_CLK
+// (MDAC * DOSR * DAC_FS)
+bool TLV320AIC3204::_solveBitClock(uint32_t ratio, ClockConfig &config)
 {
-    uint32_t ratio = (uint32_t)bitDepth * 2;
+    if (!ratio) return false;
     uint32_t modClk = config.dosr;
     uint32_t dacClk = (uint32_t)config.mdac * config.dosr;
 
@@ -542,8 +542,14 @@ bool TLV320AIC3204::_configure(tlv320aic3204_clock_source_t source, uint32_t par
     ClockConfig config;
     if (!_computeClockConfig(source, param, sampleRate, bitDepth, config)) return false;
 
-    // The codec can not generate the clock it is clocked from
-    if (master && (source == TLV320AIC3204_CLOCK_BCLK || !_solveBitClock(bitDepth, config))) return false;
+    if (master) {
+        // The codec can not generate the clock it is clocked from
+        if (source == TLV320AIC3204_CLOCK_BCLK) return false;
+
+        // A frame holds a sample for each channel
+        uint32_t ratio = _bclkRatio(_masterRatio, bitDepth);
+        if (ratio < (uint32_t)bitDepth * 2 || !_solveBitClock(ratio, config)) return false;
+    }
 
     bool clockChanged = !_clockConfigApplied
         || source != _clockSource
@@ -664,9 +670,14 @@ bool TLV320AIC3204::setClockMCLKDirect(uint16_t multiplier)
 
 tlv320aic3204_clock_source_t TLV320AIC3204::getClockSource() { return _clockSource; }
 
-bool TLV320AIC3204::enableMasterMode()
+bool TLV320AIC3204::enableMasterMode(uint16_t bclkRatio)
 {
-    return _configure(_clockSource, _clockParam, _sampleRate, _bitDepth, true);
+    uint16_t previous = _masterRatio;
+    _masterRatio = bclkRatio;
+    if (_configure(_clockSource, _clockParam, _sampleRate, _bitDepth, true)) return true;
+
+    _masterRatio = previous;
+    return false;
 }
 
 bool TLV320AIC3204::disableMasterMode()

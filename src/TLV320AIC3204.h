@@ -106,10 +106,13 @@ public:
     tlv320aic3204_clock_source_t getClockSource();
 
     // Master mode: the codec generates the bit clock (BCLK) and word clock (WCLK) of the I2S bus
-    // from its main clock rather than receiving them, with a bit clock of twice the bit depth
-    // times the sample rate. The I2S bus of the microcontroller must be a slave (both clocks as
-    // inputs) before this is enabled. Requires `setClockMCLK` or `setClockMCLKDirect`.
-    bool enableMasterMode();
+    // from its main clock rather than receiving them. The I2S bus of the microcontroller must be
+    // a slave (both clocks as inputs) before this is enabled. Requires `setClockMCLK` or
+    // `setClockMCLKDirect`.
+    // bclkRatio: Number of bit clocks per frame, 0 for 2 x bit depth. Not every number can be
+    // divided down from the clocks of the codec, 64 is always possible (for example 24-bit
+    // samples in 32-bit slots).
+    bool enableMasterMode(uint16_t bclkRatio = 0);
     bool disableMasterMode();
     bool isMasterModeEnabled();
 
@@ -425,7 +428,7 @@ protected:
     static bool _solvePLL(uint32_t clkin, uint32_t sampleRate, ClockConfig &config);
     static bool _computeClockConfig(tlv320aic3204_clock_source_t source, uint32_t param, uint32_t sampleRate, uint8_t bitDepth, ClockConfig &config);
 
-    static bool _solveBitClock(uint8_t bitDepth, ClockConfig &config);
+    static bool _solveBitClock(uint32_t ratio, ClockConfig &config);
     bool _configure(tlv320aic3204_clock_source_t source, uint32_t param, uint32_t sampleRate, uint8_t bitDepth, bool master);
     bool _applyClockConfig(const ClockConfig &config);
 
@@ -446,6 +449,7 @@ private:
     uint8_t _bitDepth;
     tlv320aic3204_clock_source_t _clockSource = TLV320AIC3204_CLOCK_BCLK;
     bool _master = false;
+    uint16_t _masterRatio = 0;  // BCLK ratio in master mode, 0 for 2 x bit depth
     uint32_t _clockParam = 0;  // BCLK ratio, MCLK frequency or MCLK multiplier
     ClockConfig _clockConfig;
     bool _clockConfigApplied = false;
