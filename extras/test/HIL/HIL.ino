@@ -3,7 +3,9 @@
 // SPDX-License-Identifier: GPLv3
 
 // Hardware-in-the-loop test of the library on a μChameleon (https://github.com/relic-se/uChameleon_Hardware)
-// with a Raspberry Pi Pico (1 or 2) and the arduino-pico core.
+// with a Raspberry Pi Pico (1 or 2) and the arduino-pico core. The clocking and master groups need
+// a core with an exact main clock (https://github.com/earlephilhower/arduino-pico/pull/3720) and
+// with bidirectional slave mode (https://github.com/earlephilhower/arduino-pico/pull/3721).
 //
 // Setup:
 // 1. Patch the output jack of the pedal to its input jack with an instrument cable.
@@ -37,7 +39,6 @@
 
 #include <I2S.h>
 #include <Wire.h>
-#include <hardware/pio.h>
 #include <hardware/pwm.h>
 
 #include <TLV320AIC3204.h>
@@ -132,12 +133,9 @@ struct Measurement {
 I2S i2s(INPUT_PULLUP); // INPUT_PULLUP = Bidirectional
 bool i2sRunning = false;
 
-// State machine which follows the clocks of the codec in master mode
-PIO masterPio;
-uint masterSm, masterOffset;
-uint16_t masterInstructions[32];
+// Bus which follows the clocks of the codec in master mode
+I2S i2sSlave(INPUT_PULLUP);
 bool masterWideSlots = false; // Whether the channels are in 32-bit slots rather than 16-bit
-pio_program_t masterProgram;
 bool masterRunning = false;
 float masterSampleRate = 0; // Hz, measured during the last recording
 
@@ -308,37 +306,19 @@ void buildTables(uint32_t sampleRate)
     }
 }
 
-// System clocks (kHz) that divide down to both clocks with an error of 0.1% in the sample rate
-uint32_t systemClockFor(uint32_t sampleRate)
-{
-    return sampleRate % 11025 ? 147600 : 135600;
-}
-
-// Whether the main clock stays at exactly MCLK_MULTIPLIER times the sample rate once the I2S
-// library has rounded its dividers down
-bool clocksAligned(uint32_t systemClock, const ClockTest &test)
-{
-    uint32_t bitClockDivider = systemClock / (test.sampleRate * test.bitDepth * 2 * 4);
-    uint32_t mainClockDivider = systemClock / (test.sampleRate * MCLK_MULTIPLIER * 2);
-    return bitClockDivider * test.bitDepth * 2 * 4 == mainClockDivider * MCLK_MULTIPLIER * 2;
-}
-
 bool startBus(const ClockTest &test)
 {
     if (i2sRunning) i2s.end();
     i2sRunning = false;
 
-    // The I2S library rounds its clock dividers down, so the system clock has to be a multiple of
-    // the bit clock and of the main clock or the two drift apart. `I2S::setSysClk()` does not
-    // guarantee this for the main clock.
-    uint32_t systemClock = systemClockFor(test.sampleRate);
-    if (!clocksAligned(systemClock * 1000UL, test)) return false;
-    if (!set_sys_clock_khz(systemClock, false)) return false;
     i2s.setBCLK(I2S_BCLK_PIN); // NOTE: LRCLK = BCLK + 1
     i2s.setDOUT(I2S_DIN_PIN);
     i2s.setDIN(I2S_DOUT_PIN);
     i2s.setMCLK(I2S_MCLK_PIN);
     i2s.setMCLKmult(MCLK_MULTIPLIER);
+
+    // Picks a system clock which divides down to the main clock, once the main clock is set up
+    i2s.setSysClk(test.sampleRate);
     i2s.setBitsPerSample(test.bitDepth);
     i2s.setFrequency(test.sampleRate);
     if (!i2s.begin()) return false;
@@ -378,83 +358,36 @@ bool startMasterBus(const ClockTest &test)
     return true;
 }
 
-// Starts exchanging stereo samples on the clocks of the codec, in 16-bit slots or in 32-bit slots.
-// The I2S library has no bidirectional slave mode, so this is done by a state machine of its own:
-// it waits for the start of a frame, then writes a bit after each falling edge of the bit clock
-// and reads one after each rising edge. It never waits for the sketch, which would make it lose
-// its place in the frame: silence is played when there is nothing to play and recordings are
-// dropped when not collected.
+// Whether the codec is sending a word clock
+bool hasWordClock()
+{
+    bool first = gpio_get(I2S_BCLK_PIN + 1);
+    uint32_t start = micros();
+    while (micros() - start < 10000) {
+        if (gpio_get(I2S_BCLK_PIN + 1) != first) return true;
+    }
+    return false;
+}
+
+// Starts exchanging stereo samples on the clocks of the codec, in 16-bit slots or in 32-bit slots
 bool startMasterStream(bool wideSlots)
 {
-    const uint bclk = I2S_BCLK_PIN, lrclk = I2S_BCLK_PIN + 1;
-    uint16_t *program = masterInstructions;
-    uint n = 0;
-    program[n++] = pio_encode_wait_gpio(true, lrclk);
-    program[n++] = pio_encode_wait_gpio(false, lrclk);  // Start of the left channel
-    program[n++] = pio_encode_wait_gpio(false, bclk);
-    program[n++] = pio_encode_wait_gpio(true, bclk);    // The data starts one bit clock later
-    program[n++] = pio_encode_set(pio_x, 0);            // Silence
-    uint wrapTarget = n;
+    // Reading and writing wait for the clocks of the codec
+    if (!hasWordClock()) return false;
 
-    // One word is exchanged per frame: both channels in 16-bit slots, or the left channel alone
-    // in 32-bit slots, where silence is sent to the right channel and what it returns is ignored.
-    program[n++] = pio_encode_pull(false, false);       // Next frame, or silence
-    if (wideSlots) {
-        program[n++] = pio_encode_set(pio_y, 31);
-        uint left = n;
-        program[n++] = pio_encode_wait_gpio(false, bclk);
-        program[n++] = pio_encode_out(pio_pins, 1);
-        program[n++] = pio_encode_wait_gpio(true, bclk);
-        program[n++] = pio_encode_in(pio_pins, 1);
-        program[n++] = pio_encode_jmp_y_dec(left);
-        program[n++] = pio_encode_push(false, false);
-    }
-    program[n++] = pio_encode_set(pio_y, 30);
-    uint loop = n;
-    program[n++] = pio_encode_wait_gpio(false, bclk);
-    program[n++] = pio_encode_out(pio_pins, 1);
-    program[n++] = pio_encode_wait_gpio(true, bclk);
-    if (!wideSlots) program[n++] = pio_encode_in(pio_pins, 1);
-    program[n++] = pio_encode_jmp_y_dec(loop);
-
-    // The last bit of a frame is sent as the next frame starts
-    program[n++] = pio_encode_wait_gpio(false, lrclk);
-    program[n++] = pio_encode_wait_gpio(false, bclk);
-    program[n++] = pio_encode_out(pio_pins, 1);
-    program[n++] = pio_encode_wait_gpio(true, bclk);
-    if (!wideSlots) {
-        program[n++] = pio_encode_in(pio_pins, 1);
-        program[n++] = pio_encode_push(false, false);
-    }
     masterWideSlots = wideSlots;
-
-    masterProgram = pio_program_t();
-    masterProgram.instructions = masterInstructions;
-    masterProgram.length = n;
-    masterProgram.origin = -1;
-    if (!pio_claim_free_sm_and_add_program(&masterProgram, &masterPio, &masterSm, &masterOffset)) return false;
-
-    pio_sm_config config = pio_get_default_sm_config();
-    sm_config_set_wrap(&config, masterOffset + wrapTarget, masterOffset + n - 1);
-    sm_config_set_out_pins(&config, I2S_DIN_PIN, 1);
-    sm_config_set_in_pins(&config, I2S_DOUT_PIN);
-    sm_config_set_out_shift(&config, false, false, 32); // Most significant bit first
-    sm_config_set_in_shift(&config, false, false, 32);
-    pio_gpio_init(masterPio, I2S_DIN_PIN);
-    pio_sm_set_consecutive_pindirs(masterPio, masterSm, I2S_DIN_PIN, 1, true);
-    pio_sm_init(masterPio, masterSm, masterOffset, &config);
-
-    pio_sm_set_enabled(masterPio, masterSm, true);
-    masterRunning = true;
-    return true;
+    i2sSlave.setSlave();
+    i2sSlave.setBCLK(I2S_BCLK_PIN); // NOTE: LRCLK = BCLK + 1
+    i2sSlave.setDOUT(I2S_DIN_PIN);
+    i2sSlave.setDIN(I2S_DOUT_PIN);
+    i2sSlave.setBitsPerSample(wideSlots ? 32 : 16);
+    masterRunning = i2sSlave.begin();
+    return masterRunning;
 }
 
 void stopMasterStream()
 {
-    if (masterRunning) {
-        pio_sm_set_enabled(masterPio, masterSm, false);
-        pio_remove_program_and_unclaim_sm(&masterProgram, masterPio, masterSm, masterOffset);
-    }
+    if (masterRunning) i2sSlave.end();
     masterRunning = false;
 
     pwm_set_enabled(pwm_gpio_to_slice_num(I2S_MCLK_PIN), false);
@@ -462,20 +395,21 @@ void stopMasterStream()
     gpio_init(I2S_DIN_PIN);
 }
 
-// Writes a sample to both channels and reads the left channel, false if the codec sends no clocks
-bool masterExchange(int16_t output, int32_t &input)
+// Writes a sample to both channels and reads the left channel
+void masterExchange(int16_t output, int32_t &input)
 {
-    uint32_t start = millis();
-    while (pio_sm_is_rx_fifo_empty(masterPio, masterSm)) {
-        if (millis() - start > 100) return false;
+    if (masterWideSlots) {
+        // Samples are aligned to the start of their slot
+        int32_t left, right;
+        i2sSlave.write32((int32_t)output << 16, (int32_t)output << 16);
+        i2sSlave.read32(&left, &right);
+        input = left >> 16;
+    } else {
+        int16_t left, right;
+        i2sSlave.write16(output, output);
+        i2sSlave.read16(&left, &right);
+        input = left;
     }
-
-    // Samples are aligned to the start of their slot
-    input = (int16_t)(pio_sm_get(masterPio, masterSm) >> 16);
-    uint32_t word = (uint32_t)(uint16_t)output << 16;
-    if (!masterWideSlots) word |= (uint16_t)output;
-    pio_sm_put(masterPio, masterSm, word);
-    return true;
 }
 
 // Configures the codec with the signal path of the pedal in mono: balanced input 2 to the left ADC
@@ -539,12 +473,13 @@ Measurement measure(const ClockTest &test)
 
         if (i == settle) started = micros();
         if (test.master) {
-            if (!masterRunning || !masterExchange(output, input)) {
+            if (!masterRunning) {
                 // No clocks from the codec
                 digitalWrite(BYPASS_PIN, LOW);
                 masterSampleRate = 0;
                 return { -120.0f, 0.0f };
             }
+            masterExchange(output, input);
         } else if (test.bitDepth == 16) {
             int16_t left, right;
             i2s.write16(output, output);

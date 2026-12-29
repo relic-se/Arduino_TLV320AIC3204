@@ -74,6 +74,8 @@ The bit clock runs at 2 x bit depth clocks per frame unless another number is pa
 
 The I2S bus of the microcontroller must be configured as a slave, with its bit clock and word clock pins as inputs, before master mode is enabled. `setClockBCLK()` is not available in master mode.
 
+See `Example_06_Master_Mode`. On a Raspberry Pi Pico this needs a version of the arduino-pico core with bidirectional slave mode in its I2S library ([arduino-pico#3721](https://github.com/earlephilhower/arduino-pico/pull/3721)).
+
 ## Testing
 
 The tests in **/extras/test** run on a computer against a simulated device:
