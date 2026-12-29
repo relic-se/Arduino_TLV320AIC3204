@@ -61,8 +61,12 @@ void setup()
 
     // Setup I2S Bus
 
+    // The I2S library rounds its clock dividers down, so the main clock only stays at exactly
+    // 256 times the sample rate if the system clock is a multiple of both the main clock and the
+    // bit clock. 147.6 MHz is within 0.1% of that for 48 kHz, `i2s.setSysClk()` does not ensure it.
+    set_sys_clock_khz(147600, false);
+
     // The main clock needs to be running before the codec is configured
-    i2s.setSysClk(sampleRate); // Adjust the system clock for an exact sample rate
     i2s.setBCLK(I2S_BCLK_PIN); // NOTE: LRCLK = BCLK + 1
     i2s.setDATA(I2S_DIN_PIN);
     i2s.setMCLK(I2S_MCLK_PIN);
