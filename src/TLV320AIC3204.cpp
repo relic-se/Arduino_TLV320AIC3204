@@ -256,8 +256,11 @@ bool TLV320AIC3204::begin(TwoWire &wirePort)
 bool TLV320AIC3204::isConnected()
 {
     if (_i2cPort == nullptr) return false;
-    _i2cPort->beginTransmission(_addr);
-    return _i2cPort->endTransmission() == 0;
+
+    // Select page 0 rather than sending an empty transmission. Some cores bit-bang an empty
+    // transmission, which can disturb the transmission that follows it.
+    _page = PAGE_UNKNOWN;
+    return _setPage(0);
 }
 
 bool TLV320AIC3204::reset()
